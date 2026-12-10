@@ -411,6 +411,18 @@ class TestUpdateOrganizationService:
         assert result["message"] == "Organization updated successfully."
         mock_update.assert_awaited_once_with(_org_id, "updated", ["new"])
 
+    @patch("services.organization_service.update_organization_in_db", new_callable=AsyncMock)
+    async def test_no_fields_is_client_error(self, mock_update):
+        """Verify an empty update body is rejected as 422 instead of raising 500."""
+        from models.organization_models import OrganizationUpdateRequest
+        from services.organization_service import update_organization_service
+
+        with pytest.raises(HTTPException) as exc_info:
+            await update_organization_service(_org_id, OrganizationUpdateRequest())
+
+        assert exc_info.value.status_code == 422
+        mock_update.assert_not_awaited()
+
 
 class TestDeleteOrganizationService:
     """Tests for delete_organization_service."""

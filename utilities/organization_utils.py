@@ -54,7 +54,9 @@ def get_organization_by_id(org_id):
 
 
 async def update_organization_in_db(
-    org_id: uuid.UUID, description: str = None, tags: list[str] = None
+    org_id: uuid.UUID,
+    description: str | None = None,
+    tags: list[str] | None = None,
 ):
     """Update organization details in the database.
 
@@ -72,11 +74,11 @@ async def update_organization_in_db(
     update_fields = []
     update_values: list[Any] = []
 
-    if description:
+    if description is not None:
         update_fields.append("description=%s")
         update_values.append(description)
 
-    if tags:
+    if tags is not None:
         update_fields.append("tags=%s")
         update_values.append(tags)
 

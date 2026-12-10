@@ -111,6 +111,30 @@ class TestUpdateOrganizationInDb:
         with pytest.raises(ValueError, match="No fields to update"):
             await update_organization_in_db(org_id)
 
+    @pytest.mark.asyncio
+    async def test_empty_description_clears_column(self, _patch_postgres):
+        """Verify an empty description is written, so the column can be cleared."""
+        org_id = uuid.uuid4()
+
+        with patch("utilities.organization_utils.pg_execute") as mock_exec:
+            await update_organization_in_db(org_id, description="")
+
+        args = mock_exec.call_args
+        assert "description=%s" in args[0][0]
+        assert args[0][1] == ("", org_id)
+
+    @pytest.mark.asyncio
+    async def test_empty_tags_clears_column(self, _patch_postgres):
+        """Verify an empty tags list is written, so the column can be cleared."""
+        org_id = uuid.uuid4()
+
+        with patch("utilities.organization_utils.pg_execute") as mock_exec:
+            await update_organization_in_db(org_id, tags=[])
+
+        args = mock_exec.call_args
+        assert "tags=%s" in args[0][0]
+        assert args[0][1] == ([], org_id)
+
 
 class TestDeleteOrganizationFromDb:
     """Tests for delete_organization_from_db."""

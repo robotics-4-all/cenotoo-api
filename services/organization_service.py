@@ -75,6 +75,8 @@ async def get_organization_info_service(org) -> OrganizationResponse:
 
 async def update_organization_service(org_id: uuid.UUID, data: OrganizationUpdateRequest):
     """Update an existing organization's metadata."""
+    if data.description is None and data.tags is None:
+        raise HTTPException(status_code=422, detail="No fields to update")
     await update_organization_in_db(org_id, data.description, data.tags)
     return {"message": "Organization updated successfully."}
 
