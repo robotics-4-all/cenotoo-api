@@ -59,15 +59,9 @@ async def fetch_project_keys_by_category_service(project_id: UUID, key_category:
         key_category: Category of keys to fetch ('all', 'read', 'write', 'master').
 
     Returns:
-        List of ProjectKeyResponse objects.
-
-    Raises:
-        HTTPException: If no keys found.
+        List of ProjectKeyResponse objects; empty when the project has no keys.
     """
     project_keys = fetch_project_keys_by_category(project_id, key_category)
-
-    if not project_keys:
-        raise HTTPException(status_code=404, detail="No keys found for this project.")
 
     return [
         ProjectKeyResponse(

@@ -62,10 +62,10 @@ def fetch_project_keys_by_category(project_id: uuid.UUID, key_category: str):
         key_category: Category of keys to fetch ('all', 'read', 'write', 'master').
 
     Returns:
-        List of matching API key records.
+        List of matching API key records; empty when none exist.
 
     Raises:
-        HTTPException: If query fails or no keys found.
+        HTTPException: If the query fails.
     """
     try:
         if key_category == "all":
@@ -85,10 +85,6 @@ def fetch_project_keys_by_category(project_id: uuid.UUID, key_category: str):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to fetch project keys"
         ) from e
-    if not keys:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="No keys found for the specified category"
-        )
     return keys
 
 
