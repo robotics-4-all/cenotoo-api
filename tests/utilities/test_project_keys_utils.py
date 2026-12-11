@@ -1,6 +1,6 @@
 import uuid
 from collections import namedtuple
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
@@ -11,6 +11,7 @@ from utilities.project_keys_utils import (
     fetch_project_keys_by_category,
     generate_key,
     get_project_key_by_value,
+    hash_api_key,
     insert_project_key,
     update_project_key,
 )
@@ -235,6 +236,24 @@ class TestGetProjectKeyByValue:
             result = get_project_key_by_value("abc123", project_id)
 
         assert result == key
+
+    def test_accepts_raw_key_or_fingerprint(self, _patch_postgres):
+        """Verify the lookup accepts both the raw key and its stored fingerprint."""
+        project_id = uuid.uuid4()
+        key = KeyRow(
+            id=uuid.uuid4(),
+            api_key="abc123",
+            key_type="read",
+            created_at="2024-01-01",
+            project_id=project_id,
+        )
+
+        with patch("utilities.project_keys_utils.pg_fetchone", return_value=key) as mock_fetch:
+            get_project_key_by_value("abc123", project_id)
+
+        sql, params = mock_fetch.call_args[0]
+        assert "(api_key=%s OR api_key=%s)" in sql
+        assert params == (hash_api_key("abc123"), "abc123", project_id)
 
     def test_not_found_raises_404(self, _patch_postgres):
         """Verify get_project_key_by_value raises HTTP 404 when key is not found."""
