@@ -12,14 +12,17 @@ from dependencies import check_project_exists, verify_user_belongs_to_organizati
 from models.project_keys_models import (
     DeleteKeyRequest,
     ProjectKeyCreateRequest,
+    ProjectKeyMetadataResponse,
     ProjectKeyResponse,
     RegenerateKeyRequest,
 )
 from services.project_keys_service import (
     create_project_key_service,
+    delete_key_by_id_service,
     delete_key_by_value_service,
     delete_keys_by_category_service,
     fetch_project_keys_by_category_service,
+    regenerate_key_by_id_service,
     regenerate_key_service,
 )
 
@@ -51,19 +54,23 @@ async def create_project_key(
 # Fetch project keys by category or all
 
 
-@router.get("/projects/{project_id}/keys", tags=[TAG], response_model=list[ProjectKeyResponse])
+@router.get(
+    "/projects/{project_id}/keys",
+    tags=[TAG],
+    response_model=list[ProjectKeyMetadataResponse],
+)
 async def fetch_project_keys_by_category(
     project_id: uuid.UUID,
     key_category: str | None = Query(None, enum=["read", "write", "master", "all"]),
 ):
-    """Retrieve project API keys by category or all keys.
+    """Retrieve project API key metadata by category or all keys.
 
     Args:
         project_id: UUID of the project.
         key_category: Category of keys to fetch ('read', 'write', 'master', or 'all').
 
     Returns:
-        List of API key information.
+        List of API key metadata. Never includes the key secret or hash.
     """
     return await fetch_project_keys_by_category_service(project_id, key_category or "all")
 
@@ -86,6 +93,27 @@ async def regenerate_project_key(
         The newly generated API key information.
     """
     return await regenerate_key_service(project_id, key_data)
+
+
+@router.put(
+    "/projects/{project_id}/keys/{key_id}/regenerate",
+    tags=[TAG],
+    response_model=ProjectKeyResponse,
+)
+async def regenerate_project_key_by_id(
+    project_id: uuid.UUID,
+    key_id: uuid.UUID,
+):
+    """Regenerate an existing project API key by its record ID.
+
+    Args:
+        project_id: UUID of the project.
+        key_id: UUID of the key record.
+
+    Returns:
+        The newly generated API key information.
+    """
+    return await regenerate_key_by_id_service(project_id, key_id)
 
 
 # Delete keys by category (query parameter)
@@ -126,3 +154,20 @@ async def delete_key_by_value(
         Success message.
     """
     return await delete_key_by_value_service(project_id, key_data)
+
+
+@router.delete("/projects/{project_id}/keys/{key_id}", tags=[TAG])
+async def delete_key_by_id(
+    project_id: uuid.UUID,
+    key_id: uuid.UUID,
+):
+    """Delete a specific project API key by its record ID.
+
+    Args:
+        project_id: UUID of the project.
+        key_id: UUID of the key record.
+
+    Returns:
+        Success message.
+    """
+    return await delete_key_by_id_service(project_id, key_id)

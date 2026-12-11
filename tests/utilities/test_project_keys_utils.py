@@ -1,15 +1,16 @@
 import uuid
 from collections import namedtuple
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
 
 from utilities.project_keys_utils import (
-    delete_key_by_value,
+    delete_key_by_id,
     delete_keys_by_category,
     fetch_project_keys_by_category,
     generate_key,
+    get_project_key_by_id,
     get_project_key_by_value,
     insert_project_key,
     update_project_key,
@@ -44,10 +45,11 @@ class TestInsertProjectKey:
         project_id = uuid.uuid4()
 
         with patch("utilities.project_keys_utils.pg_execute"):
-            result = insert_project_key(project_id, "write")
+            key_id, key_value = insert_project_key(project_id, "write")
 
-        assert isinstance(result, str)
-        assert len(result) == 64
+        assert isinstance(key_id, uuid.UUID)
+        assert isinstance(key_value, str)
+        assert len(key_value) == 64
 
     def test_exception_raises_http_500(self, _patch_postgres):
         """Verify insert_project_key raises HTTP 500 on database error."""
@@ -139,7 +141,7 @@ class TestUpdateProjectKey:
         key_id = uuid.uuid4()
 
         with patch("utilities.project_keys_utils.pg_execute"):
-            result = update_project_key(key_id, "old_key_value")
+            result = update_project_key(key_id)
 
         assert isinstance(result, str)
         assert len(result) == 64
@@ -152,7 +154,7 @@ class TestUpdateProjectKey:
             patch("utilities.project_keys_utils.pg_execute", side_effect=Exception("DB error")),
             pytest.raises(HTTPException) as exc_info,
         ):
-            update_project_key(key_id, "old_key_value")
+            update_project_key(key_id)
 
         assert exc_info.value.status_code == 500
 
@@ -190,29 +192,29 @@ class TestDeleteKeysByCategory:
         assert mock_exec.call_count == 2
 
 
-class TestDeleteKeyByValue:
-    """Tests for delete_key_by_value."""
+class TestDeleteKeyById:
+    """Tests for delete_key_by_id."""
 
     def test_happy_path(self, _patch_postgres):
-        """Verify delete_key_by_value successfully deletes a specific key."""
+        """Verify delete_key_by_id successfully deletes a specific key."""
         key_id = uuid.uuid4()
 
         with patch("utilities.project_keys_utils.pg_execute") as mock_exec:
-            delete_key_by_value(key_id)
+            delete_key_by_id(key_id)
 
         mock_exec.assert_called_once()
         args = mock_exec.call_args
         assert "DELETE FROM api_keys" in args[0][0]
 
     def test_exception_raises_http_500(self, _patch_postgres):
-        """Verify delete_key_by_value raises HTTP 500 on database error."""
+        """Verify delete_key_by_id raises HTTP 500 on database error."""
         key_id = uuid.uuid4()
 
         with (
             patch("utilities.project_keys_utils.pg_execute", side_effect=Exception("DB error")),
             pytest.raises(HTTPException) as exc_info,
         ):
-            delete_key_by_value(key_id)
+            delete_key_by_id(key_id)
 
         assert exc_info.value.status_code == 500
 
@@ -257,5 +259,49 @@ class TestGetProjectKeyByValue:
             pytest.raises(HTTPException) as exc_info,
         ):
             get_project_key_by_value("abc", project_id)
+
+        assert exc_info.value.status_code == 500
+
+
+class TestGetProjectKeyById:
+    """Tests for get_project_key_by_id."""
+
+    def test_happy_path(self, _patch_postgres):
+        """Verify get_project_key_by_id returns the expected key row."""
+        project_id = uuid.uuid4()
+        key = KeyRow(
+            id=uuid.uuid4(),
+            api_key="abc123",
+            key_type="read",
+            created_at="2024-01-01",
+            project_id=project_id,
+        )
+
+        with patch("utilities.project_keys_utils.pg_fetchone", return_value=key):
+            result = get_project_key_by_id(key.id, project_id)
+
+        assert result == key
+
+    def test_not_found_raises_404(self, _patch_postgres):
+        """Verify get_project_key_by_id raises HTTP 404 when key is not found."""
+        project_id = uuid.uuid4()
+
+        with (
+            patch("utilities.project_keys_utils.pg_fetchone", return_value=None),
+            pytest.raises(HTTPException) as exc_info,
+        ):
+            get_project_key_by_id(uuid.uuid4(), project_id)
+
+        assert exc_info.value.status_code == 404
+
+    def test_exception_raises_http_500(self, _patch_postgres):
+        """Verify get_project_key_by_id raises HTTP 500 on database error."""
+        project_id = uuid.uuid4()
+
+        with (
+            patch("utilities.project_keys_utils.pg_fetchone", side_effect=Exception("DB error")),
+            pytest.raises(HTTPException) as exc_info,
+        ):
+            get_project_key_by_id(uuid.uuid4(), project_id)
 
         assert exc_info.value.status_code == 500

@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
+from uuid import UUID
 
 
 class TestProjectKeyEndpoints:
@@ -13,6 +14,7 @@ class TestProjectKeyEndpoints:
             "routers.project_keys.create_project_key_service", new_callable=AsyncMock
         ) as mock_svc:
             mock_svc.return_value = {
+                "id": "00000000-0000-0000-0000-000000000001",
                 "api_key": "abc123",
                 "project_id": str(sample_project_id),
                 "key_type": "read",
@@ -32,7 +34,7 @@ class TestProjectKeyEndpoints:
         ) as mock_svc:
             mock_svc.return_value = [
                 {
-                    "api_key": "key1",
+                    "id": "00000000-0000-0000-0000-000000000001",
                     "project_id": str(sample_project_id),
                     "key_type": "read",
                     "created_at": datetime.utcnow().isoformat(),
@@ -40,6 +42,7 @@ class TestProjectKeyEndpoints:
             ]
             resp = client.get(f"/api/v1/projects/{sample_project_id}/keys")
             assert resp.status_code == 200
+            assert "api_key" not in resp.json()[0]
             mock_svc.assert_called_once_with(sample_project_id, "all")
 
     def test_fetch_keys_specific_category(self, client, sample_project_id):
@@ -57,6 +60,7 @@ class TestProjectKeyEndpoints:
             "routers.project_keys.regenerate_key_service", new_callable=AsyncMock
         ) as mock_svc:
             mock_svc.return_value = {
+                "id": "00000000-0000-0000-0000-000000000001",
                 "api_key": "newkey456",
                 "project_id": str(sample_project_id),
                 "key_type": "write",
@@ -68,6 +72,36 @@ class TestProjectKeyEndpoints:
             )
             assert resp.status_code == 200
             assert resp.json()["api_key"] == "newkey456"
+
+    def test_regenerate_key_by_id(self, client, sample_project_id):
+        """Verify regenerating a key by ID returns 200."""
+        key_id = "00000000-0000-0000-0000-000000000001"
+        with patch(
+            "routers.project_keys.regenerate_key_by_id_service", new_callable=AsyncMock
+        ) as mock_svc:
+            mock_svc.return_value = {
+                "id": key_id,
+                "api_key": "newkey456",
+                "project_id": str(sample_project_id),
+                "key_type": "write",
+                "created_at": datetime.utcnow().isoformat(),
+            }
+            resp = client.put(
+                f"/api/v1/projects/{sample_project_id}/keys/{key_id}/regenerate"
+            )
+            assert resp.status_code == 200
+            mock_svc.assert_called_once_with(sample_project_id, UUID(key_id))
+
+    def test_delete_key_by_id(self, client, sample_project_id):
+        """Verify deleting a key by ID returns 200."""
+        key_id = "00000000-0000-0000-0000-000000000001"
+        with patch(
+            "routers.project_keys.delete_key_by_id_service", new_callable=AsyncMock
+        ) as mock_svc:
+            mock_svc.return_value = {"message": "Key deleted successfully."}
+            resp = client.delete(f"/api/v1/projects/{sample_project_id}/keys/{key_id}")
+            assert resp.status_code == 200
+            mock_svc.assert_called_once_with(sample_project_id, UUID(key_id))
 
     def test_delete_keys_by_category(self, client, sample_project_id):
         """Verify deleting keys by category returns 200."""

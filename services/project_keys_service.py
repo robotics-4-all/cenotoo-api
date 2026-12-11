@@ -12,13 +12,15 @@ from fastapi import HTTPException
 from models.project_keys_models import (
     DeleteKeyRequest,
     ProjectKeyCreateRequest,
+    ProjectKeyMetadataResponse,
     ProjectKeyResponse,
     RegenerateKeyRequest,
 )
 from utilities.project_keys_utils import (
-    delete_key_by_value,
+    delete_key_by_id,
     delete_keys_by_category,
     fetch_project_keys_by_category,
+    get_project_key_by_id,
     get_project_key_by_value,
     insert_project_key,
     update_project_key,
@@ -39,8 +41,9 @@ async def create_project_key_service(
     Returns:
         ProjectKeyResponse with the created key information.
     """
-    key_value = insert_project_key(project_id, key_data.key_type)
+    key_id, key_value = insert_project_key(project_id, key_data.key_type)
     return ProjectKeyResponse(
+        id=key_id,
         api_key=key_value,
         project_id=project_id,
         key_type=key_data.key_type,
@@ -52,14 +55,14 @@ async def create_project_key_service(
 
 
 async def fetch_project_keys_by_category_service(project_id: UUID, key_category: str):
-    """Retrieve project API keys by category.
+    """Retrieve project API key metadata by category.
 
     Args:
         project_id: UUID of the project.
         key_category: Category of keys to fetch ('all', 'read', 'write', 'master').
 
     Returns:
-        List of ProjectKeyResponse objects.
+        List of ProjectKeyMetadataResponse objects.
 
     Raises:
         HTTPException: If no keys found.
@@ -70,8 +73,8 @@ async def fetch_project_keys_by_category_service(project_id: UUID, key_category:
         raise HTTPException(status_code=404, detail="No keys found for this project.")
 
     return [
-        ProjectKeyResponse(
-            api_key=key.api_key,
+        ProjectKeyMetadataResponse(
+            id=key.id,
             project_id=key.project_id,
             key_type=key.key_type,
             created_at=key.created_at.isoformat(),
@@ -105,8 +108,33 @@ async def regenerate_key_service(
             status_code=404, detail="Key not found or doesn't belong to this project."
         )
 
-    new_key_value = update_project_key(existing_key.id, key_data.key_value)
+    new_key_value = update_project_key(existing_key.id)
     return ProjectKeyResponse(
+        id=existing_key.id,
+        api_key=new_key_value,
+        project_id=project_id,
+        key_type=existing_key.key_type,
+        created_at=datetime.utcnow().isoformat(),
+    )
+
+
+async def regenerate_key_by_id_service(project_id: UUID, key_id: UUID) -> ProjectKeyResponse:
+    """Regenerate a project API key by its record ID.
+
+    Args:
+        project_id: UUID of the project.
+        key_id: UUID of the key record.
+
+    Returns:
+        ProjectKeyResponse with the new key information.
+
+    Raises:
+        HTTPException: If key not found.
+    """
+    existing_key = get_project_key_by_id(key_id, project_id)
+    new_key_value = update_project_key(existing_key.id)
+    return ProjectKeyResponse(
+        id=existing_key.id,
         api_key=new_key_value,
         project_id=project_id,
         key_type=existing_key.key_type,
@@ -150,6 +178,25 @@ async def delete_key_by_value_service(project_id: UUID, key_data: DeleteKeyReque
             status_code=404, detail="Key not found or doesn't belong to this project."
         )
 
-    delete_key_by_value(existing_key.id)
+    delete_key_by_id(existing_key.id)
+
+    return {"message": "Key deleted successfully."}
+
+
+async def delete_key_by_id_service(project_id: UUID, key_id: UUID):
+    """Delete a specific project API key by its record ID.
+
+    Args:
+        project_id: UUID of the project.
+        key_id: UUID of the key record.
+
+    Returns:
+        Success message.
+
+    Raises:
+        HTTPException: If key not found.
+    """
+    existing_key = get_project_key_by_id(key_id, project_id)
+    delete_key_by_id(existing_key.id)
 
     return {"message": "Key deleted successfully."}

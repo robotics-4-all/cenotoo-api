@@ -280,11 +280,15 @@ Response:
 
 ```json
 {
+  "id": "<key_id>",
   "api_key": "<64-char-hex-key>",
   "project_id": "<project_id>",
-  "key_type": "write"
+  "key_type": "write",
+  "created_at": "<timestamp>"
 }
 ```
+
+The raw `api_key` is returned only when a key is created or regenerated. Store it immediately. `GET /projects/<project_id>/keys` returns metadata only (`id`, `project_id`, `key_type`, `created_at`); the API never returns the stored hash. Regenerate and delete by `key_id` with `PUT /projects/<project_id>/keys/<key_id>/regenerate` and `DELETE /projects/<project_id>/keys/<key_id>`.
 
 API keys can be used for authentication via the `X-API-Key` header as an alternative to JWT tokens. Access levels:
 
