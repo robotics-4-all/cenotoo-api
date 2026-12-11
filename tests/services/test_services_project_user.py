@@ -295,18 +295,17 @@ class TestFetchProjectKeysByCategoryService:
         assert result[0].key_type == "read"
 
     @patch("services.project_keys_service.fetch_project_keys_by_category")
-    async def test_no_keys_found_raises_404(self, mock_fetch):
-        """Verify 404 raised when no project keys found."""
+    async def test_no_keys_returns_empty_list(self, mock_fetch):
+        """Verify an empty list is returned when no project keys exist."""
         from services.project_keys_service import (
             fetch_project_keys_by_category_service,
         )
 
         mock_fetch.return_value = []
 
-        with pytest.raises(HTTPException) as exc_info:
-            await fetch_project_keys_by_category_service(_project_id, "read")
-        assert exc_info.value.status_code == 404
-        assert "No keys found" in exc_info.value.detail
+        result = await fetch_project_keys_by_category_service(_project_id, "read")
+
+        assert result == []
 
 
 class TestRegenerateKeyService:

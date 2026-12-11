@@ -107,17 +107,14 @@ class TestFetchProjectKeysByCategory:
         args = mock_fetch.call_args
         assert args[0][1] == (project_id, "read")
 
-    def test_no_keys_raises_404(self, _patch_postgres):
-        """Verify fetch_project_keys_by_category raises HTTP 404 when no keys are found."""
+    def test_no_keys_returns_empty_list(self, _patch_postgres):
+        """Verify fetch_project_keys_by_category returns [] when no keys are found."""
         project_id = uuid.uuid4()
 
-        with (
-            patch("utilities.project_keys_utils.pg_fetchall", return_value=[]),
-            pytest.raises(HTTPException) as exc_info,
-        ):
-            fetch_project_keys_by_category(project_id, "read")
+        with patch("utilities.project_keys_utils.pg_fetchall", return_value=[]):
+            result = fetch_project_keys_by_category(project_id, "read")
 
-        assert exc_info.value.status_code == 404
+        assert result == []
 
     def test_exception_raises_http_500(self, _patch_postgres):
         """Verify fetch_project_keys_by_category raises HTTP 500 on database error."""

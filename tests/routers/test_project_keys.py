@@ -43,13 +43,15 @@ class TestProjectKeyEndpoints:
             mock_svc.assert_called_once_with(sample_project_id, "all")
 
     def test_fetch_keys_specific_category(self, client, sample_project_id):
-        """Verify fetching keys with specific category calls service correctly."""
+        """Verify an empty category returns 200 with an empty list."""
         with patch(
             "routers.project_keys.fetch_project_keys_by_category_service", new_callable=AsyncMock
         ) as mock_svc:
             mock_svc.return_value = []
-            client.get(f"/api/v1/projects/{sample_project_id}/keys?key_category=read")
+            resp = client.get(f"/api/v1/projects/{sample_project_id}/keys?key_category=read")
             mock_svc.assert_called_once_with(sample_project_id, "read")
+            assert resp.status_code == 200
+            assert resp.json() == []
 
     def test_regenerate_key(self, client, sample_project_id):
         """Verify regenerating a key returns 200."""
