@@ -157,10 +157,14 @@ def delete_key_by_value(key_id: uuid.UUID):
 
 
 def get_project_key_by_value(key_value: str, project_id: uuid.UUID):
-    """Retrieve a project API key by its value.
+    """Retrieve a project API key by raw value or stored fingerprint.
+
+    The dashboard key list returns the stored SHA-256 fingerprint, and it passes
+    that value back for delete/regenerate. Accept either form so both the raw key
+    and the fingerprint resolve to the same row.
 
     Args:
-        key_value: The API key string to find.
+        key_value: The API key or its stored fingerprint.
         project_id: UUID of the project.
 
     Returns:
@@ -172,8 +176,8 @@ def get_project_key_by_value(key_value: str, project_id: uuid.UUID):
     try:
         key = pg_fetchone(
             "SELECT id, api_key, key_type, project_id, created_at "
-            "FROM api_keys WHERE api_key=%s AND project_id=%s LIMIT 1",
-            (hash_api_key(key_value), project_id),
+            "FROM api_keys WHERE (api_key=%s OR api_key=%s) AND project_id=%s LIMIT 1",
+            (hash_api_key(key_value), key_value, project_id),
         )
     except Exception as e:
         logging.error("Error retrieving project key by value: %s", e)
