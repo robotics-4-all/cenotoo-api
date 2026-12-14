@@ -97,3 +97,20 @@ def generate_filter_condition_parameterized(
         return f"{quoted_name} NOT CONTAINS %s", [prop_value]
 
     return "", []
+
+
+def or_to_in(operands: list[dict]) -> dict:
+    """Collapse an OR group into one IN filter; CQL has no OR.
+
+    shortcut: only eq/in operands on one property, upgrade if multi-column OR is needed.
+    """
+    names = {o["property_name"] for o in operands}
+    if len(names) != 1 or any(o["operator"] not in ("eq", "in") for o in operands):
+        raise ValidationError(
+            detail="OR filters must use eq/in operators on a single property (CQL has no OR)"
+        )
+    values: list = []
+    for o in operands:
+        v = o["property_value"]
+        values.extend(v if o["operator"] == "in" else [v])
+    return {"property_name": names.pop(), "operator": "in", "property_value": values}

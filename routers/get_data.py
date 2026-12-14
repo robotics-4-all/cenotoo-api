@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from core.filters import or_to_in
 from core.validators import validate_cql_identifier
 from dependencies import (
     check_project_exists,
@@ -144,24 +145,13 @@ async def get_data_from_collection(
             filters_list = json.loads(filters)
             for f in filters_list:
                 if f["operator"].lower() == "or":
-                    or_conditions = []
-                    for operand in f["operands"]:
-                        filter_condition = generate_filter_condition(
-                            operand["property_name"], operand["operator"], operand["property_value"]
-                        )
-                        # Only add non-empty filter conditions
-                        if filter_condition:
-                            or_conditions.append(filter_condition)
-                    # Only add OR clause if there are valid conditions
-                    if or_conditions:
-                        conditions.append(f"({' OR '.join(or_conditions)})")
-                else:
-                    filter_condition = generate_filter_condition(
-                        f["property_name"], f["operator"], f["property_value"]
-                    )
-                    # Only add non-empty filter conditions
-                    if filter_condition:
-                        conditions.append(filter_condition)
+                    f = or_to_in(f["operands"])
+                filter_condition = generate_filter_condition(
+                    f["property_name"], f["operator"], f["property_value"]
+                )
+                # Only add non-empty filter conditions
+                if filter_condition:
+                    conditions.append(filter_condition)
         except json.JSONDecodeError as exc:
             raise HTTPException(status_code=422, detail="Invalid filter format") from exc
 

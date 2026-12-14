@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from config import settings
 from core.aggregation import aggregate_data
-from core.filters import generate_filter_condition_parameterized
+from core.filters import generate_filter_condition_parameterized, or_to_in
 from dependencies import (
     check_project_exists,
     generate_filter_condition,
@@ -138,23 +138,12 @@ async def get_collection_statistics(
                 filters_list = json.loads(filters)
                 for f in filters_list:
                     if f["operator"] == "or":
-                        or_conditions = []
-                        for operand in f["operands"]:
-                            filter_condition = generate_filter_condition(
-                                operand["property_name"],
-                                operand["operator"],
-                                operand["property_value"],
-                            )
-                            if filter_condition:
-                                or_conditions.append(filter_condition)
-                        if or_conditions:
-                            conditions.append(f"({' OR '.join(or_conditions)})")
-                    else:
-                        filter_condition = generate_filter_condition(
-                            f["property_name"], f["operator"], f["property_value"]
-                        )
-                        if filter_condition:
-                            conditions.append(filter_condition)
+                        f = or_to_in(f["operands"])
+                    filter_condition = generate_filter_condition(
+                        f["property_name"], f["operator"], f["property_value"]
+                    )
+                    if filter_condition:
+                        conditions.append(filter_condition)
 
             if ts_from and ts_to:
                 conditions.append('"timestamp" >= %s AND "timestamp" <= %s')
@@ -325,23 +314,13 @@ async def get_collection_statistics(
         filters_list = json.loads(filters)
         for f in filters_list:
             if f["operator"] == "or":
-                or_conditions = []
-                for operand in f["operands"]:
-                    frag, fparams = generate_filter_condition_parameterized(
-                        operand["property_name"], operand["operator"], operand["property_value"]
-                    )
-                    if frag:
-                        or_conditions.append(frag)
-                        filter_params.extend(fparams)
-                if or_conditions:
-                    conditions.append(f"({' OR '.join(or_conditions)})")
-            else:
-                frag, fparams = generate_filter_condition_parameterized(
-                    f["property_name"], f["operator"], f["property_value"]
-                )
-                if frag:
-                    conditions.append(frag)
-                    filter_params.extend(fparams)
+                f = or_to_in(f["operands"])
+            frag, fparams = generate_filter_condition_parameterized(
+                f["property_name"], f["operator"], f["property_value"]
+            )
+            if frag:
+                conditions.append(frag)
+                filter_params.extend(fparams)
 
     time_params: list[Any] = []
     if ts_from and ts_to:
