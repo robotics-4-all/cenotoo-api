@@ -59,9 +59,9 @@ async def get_organization_info():
     return await get_organization_info_service(organization)
 
 
-@router.put("/organization", tags=[TAG])
+@router.put("/organization", tags=[TAG], dependencies=[Depends(verify_superadmin)])
 async def update_organization(data: OrganizationUpdateRequest):
-    """Update the current organization."""
+    """Update the current organization. Requires superadmin privileges."""
     organization_id = get_organization_id()
     return await update_organization_service(organization_id, data)
 

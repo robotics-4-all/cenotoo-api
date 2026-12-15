@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     otlp_service_name: str = "cenotoo-api"
 
     max_stats_rows: int = 500_000
+    max_data_rows: int = 100_000
 
     model_config = SettingsConfigDict(
         env_file=".env",

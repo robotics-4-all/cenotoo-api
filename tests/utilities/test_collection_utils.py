@@ -1,7 +1,7 @@
 import datetime
 import uuid
 from collections import namedtuple
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -420,3 +420,66 @@ class TestInsertDataIntoTable:
             await insert_data_into_table("org_name", "proj_name", "coll_name", records)
 
         assert exc_info.value.status_code == 500
+
+
+class TestKeyspaceIsQuoted:
+    """Cassandra lower-cases unquoted names, so every statement must quote them."""
+
+    ORG, PROJECT, COLLECTION = "Hivelab", "Pilot2", "ARSO_v9"
+    TABLE = '"Hivelab"."Pilot2_ARSO_v9"'
+
+    async def test_create(self, mock_cassandra_session):
+        """Verify CREATE TABLE keeps capital letters."""
+        from models.collection_models import CollectionCreateRequest
+        from utilities.collection_utils import create_cassandra_table
+
+        data = CollectionCreateRequest(
+            name=self.COLLECTION, description="d", collection_schema={"temp": 1.0}
+        )
+        with patch("utilities.collection_utils.create_keyspace_in_db", new_callable=AsyncMock):
+            await create_cassandra_table(self.ORG, self.PROJECT, data)
+        query = mock_cassandra_session.execute.call_args[0][0]
+        assert f"CREATE TABLE IF NOT EXISTS {self.TABLE} (" in query
+
+    async def test_drop(self, mock_cassandra_session):
+        """Verify DROP TABLE targets the table that CREATE TABLE made."""
+        from utilities.collection_utils import delete_cassandra_table
+
+        with (
+            patch(
+                "utilities.collection_utils.get_organization_by_id",
+                return_value=MagicMock(organization_name=self.ORG),
+            ),
+            patch(
+                "utilities.collection_utils.get_project_by_id",
+                return_value=MagicMock(project_name=self.PROJECT),
+            ),
+            patch(
+                "utilities.collection_utils.get_collection_by_id",
+                return_value=MagicMock(collection_name=self.COLLECTION),
+            ),
+        ):
+            await delete_cassandra_table(uuid.uuid4(), uuid.uuid4(), uuid.uuid4())
+        query = mock_cassandra_session.execute.call_args[0][0]
+        assert query == f"DROP TABLE IF EXISTS {self.TABLE}"
+
+    async def test_alter_and_insert(self, mock_cassandra_session):
+        """Verify adding a column, dropping it, and inserting use the same table."""
+        from utilities.collection_utils import (
+            alter_cassandra_table_add_columns,
+            alter_cassandra_table_drop_columns,
+            insert_data_into_table,
+        )
+
+        names = (self.ORG, self.PROJECT, self.COLLECTION)
+        await alter_cassandra_table_add_columns(*names, {"hum": "float"})
+        assert mock_cassandra_session.execute.call_args[0][0].startswith(
+            f"ALTER TABLE {self.TABLE} ADD"
+        )
+        mock_cassandra_session.execute.return_value = [MagicMock(column_name="hum")]
+        await alter_cassandra_table_drop_columns(*names, ["hum"])
+        assert mock_cassandra_session.execute.call_args[0][0].startswith(
+            f"ALTER TABLE {self.TABLE} DROP"
+        )
+        await insert_data_into_table(*names, [{"key": "k", "timestamp": "2026-01-01T00:00:00Z"}])
+        assert f"INSERT INTO {self.TABLE} (" in mock_cassandra_session.execute.call_args[0][0]

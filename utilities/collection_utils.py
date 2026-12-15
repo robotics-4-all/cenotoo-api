@@ -178,7 +178,7 @@ async def create_cassandra_table(
     )
     primary_key = "((day, key), timestamp, id)"
     create_table_query = f"""
-    CREATE TABLE IF NOT EXISTS {keyspace_name}.{table_name} (
+    CREATE TABLE IF NOT EXISTS "{keyspace_name}".{table_name} (
         {columns},
         PRIMARY KEY {primary_key}
     ) WITH CLUSTERING ORDER BY (timestamp DESC)
@@ -203,7 +203,7 @@ async def delete_cassandra_table(
         f"{get_project_by_id(project_id, organization_id).project_name}_"
         f"{get_collection_by_id(collection_id, project_id, organization_id).collection_name}"
     )
-    query = f"DROP TABLE IF EXISTS {keyspace_name}.{table_name}"
+    query = f'DROP TABLE IF EXISTS "{keyspace_name}"."{table_name}"'
     session.execute(query)
 
 
@@ -291,7 +291,7 @@ async def alter_cassandra_table_add_columns(
         if col in existing_cols:
             raise HTTPException(status_code=409, detail=f"Field '{col}' already exists.")
         try:
-            session.execute(f'ALTER TABLE {keyspace_name}."{table_name}" ADD "{col}" {cql_type}')
+            session.execute(f'ALTER TABLE "{keyspace_name}"."{table_name}" ADD "{col}" {cql_type}')
             added.append(col)
         except Exception as e:
             raise HTTPException(
@@ -323,7 +323,7 @@ async def alter_cassandra_table_drop_columns(
         if col not in existing_cols:
             raise HTTPException(status_code=404, detail=f"Field '{col}' does not exist.")
         try:
-            session.execute(f'ALTER TABLE {keyspace_name}."{table_name}" DROP "{col}"')
+            session.execute(f'ALTER TABLE "{keyspace_name}"."{table_name}" DROP "{col}"')
             removed.append(col)
         except Exception as e:
             raise HTTPException(
@@ -370,7 +370,7 @@ async def insert_data_into_table(
         values = list(flattened_record.values())
         # Insert the record into the table
         insert_query = f"""
-        INSERT INTO {keyspace_name}.{table_name} ({column_names})
+        INSERT INTO "{keyspace_name}".{table_name} ({column_names})
         VALUES ({placeholders})
         """
         try:
