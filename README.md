@@ -232,7 +232,7 @@ curl -X PUT "$BASE_URL/api/v1/organization" \
 
 ### Step 3 — Create Users
 
-Create users within the organization (requires superadmin privileges):
+Create users within the organization (requires admin privileges):
 
 ```bash
 curl -X POST "$BASE_URL/api/v1/organizations/<org_id>/users" \
@@ -243,6 +243,14 @@ curl -X POST "$BASE_URL/api/v1/organizations/<org_id>/users" \
     "password": "SecurePass1!"
   }'
 ```
+
+The optional `role` is one of:
+
+| Role | Rights |
+|---|---|
+| `member` (default) | Use the projects assigned to them |
+| `admin` | Use all projects, create and delete projects, manage users, and assign projects, in their own organization only |
+| `superadmin` | Manage everything in every organization. Only superadmins can grant this role or change its users |
 
 Password requirements: minimum 8 characters, at least one uppercase letter, one lowercase letter, one digit, and one special character.
 
@@ -261,9 +269,9 @@ curl -X POST "$BASE_URL/api/v1/projects" \
   }'
 ```
 
-Creating a project requires superadmin privileges. Superadmins can add `?organization_id=<org_id>` to create it in another organization.
+Creating a project requires admin privileges. Superadmins can add `?organization_id=<org_id>` to create it in another organization.
 
-Users who are not superadmins see only the projects assigned to them, and a new user has none. Assign the project with:
+Members see only the projects assigned to them, and a new member has none. Admins assign the project with:
 
 ```bash
 curl -X PUT "$BASE_URL/api/v1/organizations/<org_id>/users/operator1/projects/<project_id>" \

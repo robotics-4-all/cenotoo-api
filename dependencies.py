@@ -24,6 +24,9 @@ from utilities.user_utils import get_user_by_username
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/token", auto_error=False)
 header_scheme = APIKeyHeader(name="X-API-Key", auto_error=False)
 
+# Admins manage their own organization, superadmins manage every organization.
+ADMIN_ROLES = ("admin", "superadmin")
+
 
 def get_organization_id(project_id: uuid.UUID) -> uuid.UUID:
     """Return the ID of the organization that owns the project.
@@ -136,6 +139,22 @@ def verify_superadmin(current_user: Any = Depends(get_current_user_from_jwt)):
     return current_user
 
 
+def verify_admin(current_user: Any = Depends(get_current_user_from_jwt)):
+    """Verify that the current user is an admin or a superadmin.
+
+    This checks the role only. Combine it with get_selected_organization_id or
+    verify_project_access, which limit an admin to their own organization.
+
+    Raises:
+        HTTPException: If the user has neither role.
+    """
+    if current_user.role not in ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="You do not have admin privileges"
+        )
+    return current_user
+
+
 def get_selected_organization_id(
     organization_id: uuid.UUID | None = None,
     current_user: Any = Depends(get_current_user_from_jwt),
@@ -143,7 +162,8 @@ def get_selected_organization_id(
     """Return the organization that a route without a project acts on.
 
     Args:
-        organization_id: Optional query parameter. Only superadmins may name another organization.
+        organization_id: Path parameter, or an optional query parameter on routes without one.
+            Only superadmins may name another organization.
         current_user: The current authenticated user.
 
     Returns:
@@ -172,15 +192,21 @@ def verify_project_access(
         current_user: The current authenticated user.
 
     Returns:
-        The current user if they are a superadmin or the project is assigned to them.
+        The current user if they are a superadmin, an admin of the project's organization, or
+        a member with the project assigned to them.
 
     Raises:
-        HTTPException: If the project is not assigned to the user.
+        HTTPException: If the user may not use the project.
     """
     if current_user.role != "superadmin" and not pg_fetchone(
-        "SELECT up.project_id FROM user_projects up JOIN project p ON p.id = up.project_id "
-        "WHERE up.user_id=%s AND up.project_id=%s AND p.organization_id=%s",
-        (current_user.id, project_id, current_user.organization_id),
+        "SELECT p.id FROM project p WHERE p.id=%s AND p.organization_id=%s AND (%s OR EXISTS "
+        "(SELECT 1 FROM user_projects up WHERE up.project_id=p.id AND up.user_id=%s))",
+        (
+            project_id,
+            current_user.organization_id,
+            current_user.role in ADMIN_ROLES,
+            current_user.id,
+        ),
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="You cannot access this project"

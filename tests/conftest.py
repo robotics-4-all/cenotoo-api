@@ -200,6 +200,7 @@ def client(mock_cassandra_session, test_user):
         get_current_user_from_jwt,
         get_organization_id,
         get_selected_organization_id,
+        verify_admin,
         verify_endpoint_access,
         verify_master_access,
         verify_project_access,
@@ -215,6 +216,7 @@ def client(mock_cassandra_session, test_user):
     app.dependency_overrides[get_organization_id] = lambda: org_uuid
     app.dependency_overrides[get_selected_organization_id] = lambda: org_uuid
     app.dependency_overrides[verify_project_access] = lambda: test_user
+    app.dependency_overrides[verify_admin] = lambda: test_user
     app.dependency_overrides[verify_superadmin] = lambda: test_user
     app.dependency_overrides[verify_endpoint_access] = lambda: True
     app.dependency_overrides[verify_master_access] = lambda: True

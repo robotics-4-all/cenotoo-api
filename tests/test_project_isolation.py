@@ -32,6 +32,8 @@ PROJECT_ROUTES = [
 ]
 User = namedtuple("User", ["id", "username", "role", "organization_id"])
 ProjectRow = namedtuple("ProjectRow", ["organization_id"])
+ALICE_AS_ADMIN = {"username": "alice", "role": "admin"}
+ADA_PASSWORD = {"username": "ada", "password": "Str0ng-password!"}
 
 
 @pytest.fixture()
@@ -63,7 +65,8 @@ class TestEveryProjectRoute:
 
         def fetchone(query, params=None):
             del params
-            return ProjectRow(user.organization_id) if "FROM project " in query else None
+            owner_lookup = query.startswith("SELECT organization_id FROM project")
+            return ProjectRow(user.organization_id) if owner_lookup else None
 
         with (
             patch("dependencies.get_user_by_username", return_value=user),
@@ -79,7 +82,7 @@ class TestEveryProjectRoute:
 
     @pytest.mark.parametrize(("method", "path"), PROJECT_ROUTES)
     def test_login_without_the_project_gets_403(self, raw_client, method, path):
-        """A login of the same organization needs an assignment, or superadmin."""
+        """A member of the same organization needs an assignment."""
         response = raw_client.request(method, _fill(path), headers=_login("member"))
         assert response.status_code == 403, response.text
 
@@ -94,7 +97,10 @@ class TestEveryProjectRoute:
     "CENOTOO_TEST_POSTGRES" not in os.environ, reason="CENOTOO_TEST_POSTGRES is not set"
 )
 class TestWithPostgres:
-    """Two organizations with equally named projects; alice has one project in the first."""
+    """Two organizations with equally named projects.
+
+    root is superadmin in b. In a, ada is admin and alice is member.
+    """
 
     @pytest.fixture(autouse=True)
     def _database(self, _patch_postgres):
@@ -118,8 +124,8 @@ class TestWithPostgres:
             )
             cur.execute(
                 "INSERT INTO users (organization_id, username, password, role) "
-                "VALUES (%s,'root','x','superadmin'), (%s,'alice','x','admin')",
-                (self.org_b, self.org_a),
+                "VALUES (%s,'root','x','superadmin'), (%s,'ada','x','admin'), (%s,'alice','x','member')",
+                (self.org_b, self.org_a, self.org_a),
             )
         self.conn.commit()
         _patch_postgres["pool"].getconn.return_value = self.conn
@@ -156,7 +162,7 @@ class TestWithPostgres:
         for project in (self.other, self.foreign):
             assert call("alice", "GET", f"/projects/{project}").status_code == 403
         users = call("root", "GET", f"/organizations/{self.org_a}/users").json()["items"]
-        assert users == [{"username": "alice", "role": "admin", "projects": [str(self.mine)]}]
+        assert {"username": "alice", "role": "member", "projects": [str(self.mine)]} in users
 
         assert call("root", "DELETE", self._assignment(self.mine)).status_code == 200
         assert call("alice", "GET", f"/projects/{self.mine}").status_code == 403
@@ -166,15 +172,19 @@ class TestWithPostgres:
         assert call("root", "PUT", self._assignment(self.foreign)).status_code == 404
         assert call("root", "PUT", self._assignment(self.foreign, self.org_b)).status_code == 404
 
-    def test_only_superadmins_manage_projects_users_and_assignments(self, call):
-        """Alice's role is admin, which gives no extra rights."""
+    def test_members_manage_nothing(self, call):
+        """A member may only use assigned projects."""
         call("root", "PUT", self._assignment(self.mine))
         project = {"project_name": "new", "description": "", "tags": []}
         user = {"username": "bob", "password": "Str0ng-password!"}
         for method, path, body in (
             ("POST", "/projects", project),
             ("DELETE", f"/projects/{self.mine}", None),
+            ("GET", f"/organizations/{self.org_a}/users", None),
             ("POST", f"/organizations/{self.org_a}/users", user),
+            ("PUT", f"/organizations/{self.org_a}/users/update_role", ALICE_AS_ADMIN),
+            ("PUT", f"/organizations/{self.org_a}/users/update_password", ADA_PASSWORD),
+            ("DELETE", f"/organizations/{self.org_a}/users", {"username": "ada"}),
             ("PUT", self._assignment(self.other), None),
             ("DELETE", self._assignment(self.mine), None),
             ("PUT", "/organization", {"description": "x"}),
@@ -182,6 +192,83 @@ class TestWithPostgres:
         ):
             response = call("alice", method, path, json=body)
             assert response.status_code == 403, (method, path, response.text)
+
+    def test_admin_manages_the_own_organization(self, call):
+        """An admin needs no assignment to use, create, or delete projects."""
+        users = f"/organizations/{self.org_a}/users"
+        assert len(self._names(call("ada", "GET", "/projects"))) == 2
+        assert call("ada", "GET", f"/projects/{self.mine}").status_code == 200
+        project = {"project_name": "new", "description": "", "tags": []}
+        bob = {"username": "bob", "password": "Str0ng-password!"}
+        for method, path, body in (
+            ("POST", "/projects", project),
+            ("DELETE", f"/projects/{self.other}", None),
+            ("GET", users, None),
+            ("POST", users, bob),
+            ("PUT", f"{users}/update_password", bob),
+            ("PUT", self._assignment(self.mine), None),
+            ("DELETE", self._assignment(self.mine), None),
+            ("PUT", f"{users}/update_role", ALICE_AS_ADMIN),
+            ("DELETE", users, {"username": "bob"}),
+        ):
+            response = call("ada", method, path, json=body)
+            assert response.status_code == 200, (method, path, response.text)
+        assert len(self._names(call("alice", "GET", "/projects"))) == 2
+
+    def test_admin_cannot_reach_another_organization(self, call):
+        """The role counts only in the admin's own organization."""
+        users = f"/organizations/{self.org_b}/users"
+        other = {"organization_id": self.org_b}
+        bob = {"username": "bob", "password": "Str0ng-password!"}
+        for method, path, body, params in (
+            ("GET", "/projects", None, other),
+            ("POST", "/projects", {"project_name": "n", "description": "", "tags": []}, other),
+            ("GET", f"/projects/{self.foreign}", None, None),
+            ("DELETE", f"/projects/{self.foreign}", None, None),
+            # The path must win over a query parameter with the same name
+            ("GET", users, None, {"organization_id": self.org_a}),
+            ("POST", users, bob, None),
+            ("PUT", f"{users}/update_role", {"username": "root", "role": "member"}, None),
+            ("PUT", f"{users}/update_password", {**bob, "username": "root"}, None),
+            ("DELETE", users, {"username": "root"}, None),
+            ("PUT", self._assignment(self.foreign, self.org_b), None, None),
+        ):
+            response = call("ada", method, path, json=body, params=params)
+            assert response.status_code == 403, (method, path, response.text)
+        assert call("ada", "PUT", self._assignment(self.foreign)).status_code == 404
+
+    def test_admin_cannot_gain_or_change_superadmin_rights(self, call):
+        """Not by granting the role, and not through a superadmin of the same organization."""
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO users (organization_id, username, password, role) "
+                "VALUES (%s,'boss','x','superadmin')",
+                (self.org_a,),
+            )
+        users = f"/organizations/{self.org_a}/users"
+        password = "Str0ng-password!"
+        for method, path, body in (
+            ("POST", users, {"username": "eve", "password": password, "role": "superadmin"}),
+            ("PUT", f"{users}/update_role", {"username": "ada", "role": "superadmin"}),
+            ("PUT", f"{users}/update_role", {"username": "alice", "role": "superadmin"}),
+            ("PUT", f"{users}/update_role", {"username": "boss", "role": "member"}),
+            ("PUT", f"{users}/update_password", {"username": "boss", "password": password}),
+            ("DELETE", users, {"username": "boss"}),
+            ("PUT", "/organization", {"description": "x"}),
+            ("DELETE", "/organization", None),
+            ("GET", "/organizations", None),
+            ("POST", "/organizations", {"organization_name": "c", "description": ""}),
+        ):
+            response = call("ada", method, path, json=body)
+            assert response.status_code == 403, (method, path, response.text)
+
+    def test_losing_the_admin_role_takes_effect_at_once(self, call):
+        """The role comes from the database, not from the token."""
+        role = {"username": "ada", "role": "member"}
+        path = f"/organizations/{self.org_a}/users/update_role"
+        assert call("root", "PUT", path, json=role).status_code == 200
+        assert self._names(call("ada", "GET", "/projects")) == []
+        assert call("ada", "GET", f"/organizations/{self.org_a}/users").status_code == 403
 
     def test_selecting_an_organization(self, call):
         """Superadmins may select any organization, other users only their own."""

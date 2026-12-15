@@ -477,7 +477,7 @@ class TestCreateUserService:
         mock_hash.return_value = "$2b$12$hashed_new"
 
         data = UserRequest(username="newuser", password="Secret123!")
-        result = await create_user_service(_org_id, data)
+        result = await create_user_service(_org_id, data, _make_user_row(role="superadmin"))
 
         assert result["message"] == "User created successfully"
         assert "user_id" in result
@@ -495,7 +495,7 @@ class TestCreateUserService:
         data = UserRequest(username="bad$user", password="secret")
 
         with pytest.raises(HTTPException) as exc_info:
-            await create_user_service(_org_id, data)
+            await create_user_service(_org_id, data, _make_user_row(role="superadmin"))
         assert exc_info.value.status_code == 400
 
     @patch("services.user_service.get_user_by_username")
@@ -511,7 +511,7 @@ class TestCreateUserService:
         data = UserRequest(username="existing", password="secret")
 
         with pytest.raises(HTTPException) as exc_info:
-            await create_user_service(_org_id, data)
+            await create_user_service(_org_id, data, _make_user_row(role="superadmin"))
         assert exc_info.value.status_code == 409
 
 

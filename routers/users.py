@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
-from dependencies import check_organization_exists, get_current_user_from_jwt, verify_superadmin
+from dependencies import get_current_user_from_jwt, get_selected_organization_id, verify_admin
 from models.common import MessageResponse, PaginatedResponse
 from models.user_models import Username, UserRequest, UserRoleUpdateRequest
 from services.user_service import (
@@ -22,46 +22,48 @@ from services.user_service import (
     update_user_role_service,
 )
 
+# get_selected_organization_id keeps everyone but superadmins inside their own organization.
 router = APIRouter(
-    tags=["Organization User Management"], dependencies=[Depends(check_organization_exists)]
+    tags=["Organization User Management"], dependencies=[Depends(get_selected_organization_id)]
 )
 
 
 @router.post(
     "/organizations/{organization_id}/users",
     summary="Create user",
-    description="Create a new user in an organization. Requires superadmin privileges.",
+    description=(
+        "Create a new user in an organization. Requires admin privileges. "
+        "Only superadmins can create superadmins."
+    ),
 )
 async def create_user(
     organization_id: uuid.UUID,
     user_data: UserRequest,
-    _current_user: Any = Depends(verify_superadmin),
+    current_user: Any = Depends(verify_admin),
 ):
     """Create a new user in an organization.
 
     Args:
         organization_id: UUID of the organization.
         user_data: User creation request with username and password.
-        _current_user: Authenticated superadmin user.
+        current_user: Authenticated admin or superadmin.
 
     Returns:
         Success message with user ID.
     """
-    return await create_user_service(organization_id, user_data)
+    return await create_user_service(organization_id, user_data, current_user)
 
 
 @router.get(
     "/organizations/{organization_id}/users",
     summary="List users",
-    description=(
-        "List all users in an organization with pagination. Requires superadmin privileges."
-    ),
+    description="List all users in an organization with pagination. Requires admin privileges.",
 )
 async def get_all_users(
     organization_id: uuid.UUID,
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
-    _current_user: Any = Depends(verify_superadmin),
+    _current_user: Any = Depends(verify_admin),
 ):
     """Retrieve all users in an organization."""
     result = await get_all_users_service(organization_id)
@@ -75,8 +77,8 @@ async def get_all_users(
     response_model=MessageResponse,
     summary="Update user password",
     description=(
-        "Update a user's password. Superadmins can update any user; "
-        "regular users can only update their own."
+        "Update a user's password. Superadmins can update any user, admins any user of their "
+        "organization except superadmins, and members only their own."
     ),
 )
 async def update_user_password(
@@ -101,12 +103,15 @@ async def update_user_password(
     "/organizations/{organization_id}/users/update_role",
     response_model=MessageResponse,
     summary="Update user role",
-    description="Update a user's role within an organization. Requires superadmin privileges.",
+    description=(
+        "Update a user's role within an organization. Requires admin privileges. "
+        "Only superadmins can grant or remove the superadmin role."
+    ),
 )
 async def update_user_role(
     organization_id: uuid.UUID,
     data: UserRoleUpdateRequest,
-    current_user: Any = Depends(get_current_user_from_jwt),
+    current_user: Any = Depends(verify_admin),
 ):
     return await update_user_role_service(organization_id, data.username, data.role, current_user)
 
@@ -116,8 +121,8 @@ async def update_user_role(
     response_model=MessageResponse,
     summary="Delete user",
     description=(
-        "Delete a user from an organization. Superadmins can delete any user; "
-        "regular users can only delete themselves."
+        "Delete a user from an organization. Superadmins can delete any user, admins any user "
+        "of their organization except superadmins, and members only themselves."
     ),
 )
 async def delete_user(
@@ -142,21 +147,29 @@ async def delete_user(
     "/organizations/{organization_id}/users/{username}/projects/{project_id}",
     response_model=MessageResponse,
     summary="Assign project",
-    description="Give a user access to a project. Requires superadmin privileges.",
-    dependencies=[Depends(verify_superadmin)],
+    description="Give a user access to a project. Requires admin privileges.",
 )
-async def assign_project(organization_id: uuid.UUID, username: str, project_id: uuid.UUID):
+async def assign_project(
+    organization_id: uuid.UUID,
+    username: str,
+    project_id: uuid.UUID,
+    current_user: Any = Depends(verify_admin),
+):
     """Give a user access to a project of the same organization."""
-    return await assign_project_service(organization_id, username, project_id)
+    return await assign_project_service(organization_id, username, project_id, current_user)
 
 
 @router.delete(
     "/organizations/{organization_id}/users/{username}/projects/{project_id}",
     response_model=MessageResponse,
     summary="Unassign project",
-    description="Remove a user's access to a project. Requires superadmin privileges.",
-    dependencies=[Depends(verify_superadmin)],
+    description="Remove a user's access to a project. Requires admin privileges.",
 )
-async def unassign_project(organization_id: uuid.UUID, username: str, project_id: uuid.UUID):
+async def unassign_project(
+    organization_id: uuid.UUID,
+    username: str,
+    project_id: uuid.UUID,
+    current_user: Any = Depends(verify_admin),
+):
     """Remove a user's access to a project."""
-    return await unassign_project_service(organization_id, username, project_id)
+    return await unassign_project_service(organization_id, username, project_id, current_user)

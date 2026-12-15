@@ -35,7 +35,7 @@ async def get_user_by_username_and_org_id(username: str, organization_id: uuid.U
         User record from database.
     """
     return pg_fetchone(
-        "SELECT id FROM users WHERE username=%s AND organization_id=%s",
+        "SELECT id, role FROM users WHERE username=%s AND organization_id=%s",
         (username, organization_id),
     )
 

@@ -10,12 +10,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 
 from dependencies import (
+    ADMIN_ROLES,
     check_project_exists,
     get_current_user_from_jwt,
     get_selected_organization_id,
+    verify_admin,
     verify_endpoint_access,
     verify_project_access,
-    verify_superadmin,
 )
 from models.common import PaginatedResponse
 from models.project_models import ProjectCreateRequest, ProjectResponse, ProjectUpdateRequest
@@ -31,12 +32,12 @@ router = APIRouter()
 TAG = "Project Management"
 
 
-@router.post("/projects", tags=[TAG], dependencies=[Depends(verify_superadmin)])
+@router.post("/projects", tags=[TAG], dependencies=[Depends(verify_admin)])
 async def create_project(
     project_data: ProjectCreateRequest,
     organization_id: uuid.UUID = Depends(get_selected_organization_id),
 ):
-    """Create a new project in the organization. Requires superadmin privileges.
+    """Create a new project in the organization. Requires admin privileges.
 
     Args:
         project_data: Project creation request with name, description, and tags.
@@ -73,12 +74,16 @@ async def update_project(
 @router.delete(
     "/projects/{project_id}",
     tags=[TAG],
-    dependencies=[Depends(verify_superadmin), Depends(check_project_exists)],
+    dependencies=[
+        Depends(verify_project_access),
+        Depends(verify_admin),
+        Depends(check_project_exists),
+    ],
 )
 async def delete_project(
     project_id: uuid.UUID,
 ):
-    """Delete a project. Requires superadmin privileges.
+    """Delete a project. Requires admin privileges.
 
     Args:
         project_id: UUID of the project to delete.
@@ -99,9 +104,9 @@ async def get_all_projects(
 ):
     """Retrieve the organization's projects with pagination.
 
-    Superadmins get all projects. Other users get the projects assigned to them.
+    Admins get all projects. Members get the projects assigned to them.
     """
-    user_id = None if current_user.role == "superadmin" else current_user.id
+    user_id = None if current_user.role in ADMIN_ROLES else current_user.id
     all_projects = await get_all_projects_service(organization_id, user_id)
     page = all_projects[offset : offset + limit]
     return PaginatedResponse(items=page, total=len(all_projects), offset=offset, limit=limit)
