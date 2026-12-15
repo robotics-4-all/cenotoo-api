@@ -19,6 +19,7 @@ from utilities.collection_utils import (
     fetch_collection_schema,
     get_collection_by_id,
     insert_collection,
+    table_name_is_taken,
     update_collection_in_db,
 )
 from utilities.organization_utils import get_organization_by_id
@@ -45,6 +46,11 @@ async def create_collection_service(
         raise HTTPException(status_code=409, detail="Collection already exists")
     organization_name = get_organization_by_id(organization_id).organization_name
     project_name = get_project_by_id(project_id, organization_id).project_name
+    if table_name_is_taken(organization_id, f"{project_name}_{data.name}"):
+        raise HTTPException(
+            status_code=409,
+            detail="This name would share a table with a collection of another project",
+        )
     await create_cassandra_table(organization_name, project_name, data)
     await create_kafka_topic(organization_name, project_name, data.name)
     collection_id = await insert_collection(organization_id, project_id, data)

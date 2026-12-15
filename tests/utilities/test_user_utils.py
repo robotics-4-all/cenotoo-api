@@ -116,18 +116,18 @@ class TestGetAllUsersInOrganization:
     async def test_returns_list_of_users(self, _patch_postgres):
         """Verify get_all_users_in_organization returns a list of users."""
         org_id = uuid.uuid4()
-        UserListRow = namedtuple("UserListRow", ["id", "username", "role"])
+        UserListRow = namedtuple("UserListRow", ["id", "username", "role", "projects"])
         rows = [
-            UserListRow(id=uuid.uuid4(), username="alice", role="admin"),
-            UserListRow(id=uuid.uuid4(), username="bob", role="member"),
+            UserListRow(id=uuid.uuid4(), username="alice", role="admin", projects=[]),
+            UserListRow(id=uuid.uuid4(), username="bob", role="member", projects=[org_id]),
         ]
 
         with patch("utilities.user_utils.pg_fetchall", return_value=rows):
             result = await get_all_users_in_organization(org_id)
 
         assert result == [
-            {"username": "alice", "role": "admin"},
-            {"username": "bob", "role": "member"},
+            {"username": "alice", "role": "admin", "projects": []},
+            {"username": "bob", "role": "member", "projects": [org_id]},
         ]
 
     @pytest.mark.asyncio

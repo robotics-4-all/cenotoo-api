@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 StatsRow = namedtuple("StatsRow", ["record_count", "first_timestamp", "last_timestamp"])
 
 
+@patch("routers.collection_keys.get_organization_id", new=MagicMock())
 @patch("routers.collection_keys.session")
 @patch("routers.collection_keys.get_collection_by_id")
 @patch("routers.collection_keys.get_project_by_id")

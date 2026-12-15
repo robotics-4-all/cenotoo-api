@@ -8,7 +8,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Query
 
-from dependencies import check_project_exists, verify_user_belongs_to_organization
+from dependencies import check_project_exists, verify_project_access
 from models.project_keys_models import (
     DeleteKeyRequest,
     ProjectKeyCreateRequest,
@@ -26,9 +26,7 @@ from services.project_keys_service import (
     regenerate_key_service,
 )
 
-router = APIRouter(
-    dependencies=[Depends(check_project_exists), Depends(verify_user_belongs_to_organization)]
-)
+router = APIRouter(dependencies=[Depends(check_project_exists), Depends(verify_project_access)])
 TAG = "Project Key Management"
 
 # Create a new project key

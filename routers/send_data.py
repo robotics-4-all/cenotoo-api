@@ -134,7 +134,7 @@ async def send_data_to_collection(
     """Validate and send data to a collection's Kafka topic."""
     kafka_producer = get_kafka_producer()
 
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     organization_name = get_organization_by_id(organization_id).organization_name
     project_name = get_project_by_id(project_id, organization_id).project_name
     collection = get_collection_by_id(collection_id, project_id, organization_id)

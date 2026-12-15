@@ -51,9 +51,11 @@ async def delete_project_service(project_id: uuid.UUID):
     await delete_project_in_db(project_id)
 
 
-async def get_all_projects_service(organization_id: uuid.UUID) -> list[ProjectResponse]:
-    """Retrieve all projects for an organization."""
-    rows = await get_all_organization_projects_from_db(organization_id)
+async def get_all_projects_service(
+    organization_id: uuid.UUID, user_id: uuid.UUID | None = None
+) -> list[ProjectResponse]:
+    """Retrieve an organization's projects, or only those assigned to user_id if given."""
+    rows = await get_all_organization_projects_from_db(organization_id, user_id)
     return [
         ProjectResponse(
             project_id=row.id,

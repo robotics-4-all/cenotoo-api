@@ -23,7 +23,6 @@ class TestOrganizationEndpoints:
             creation_date=datetime.utcnow(),
         )
         with (
-            patch("routers.organization.get_organization_id", return_value=sample_org_id),
             patch("routers.organization.check_organization_exists", return_value=mock_org),
             patch(
                 "routers.organization.get_organization_info_service",
@@ -43,7 +42,6 @@ class TestOrganizationEndpoints:
     def test_update_organization(self, client, sample_org_id):
         """Verify updating an organization returns 200."""
         with (
-            patch("routers.organization.get_organization_id", return_value=sample_org_id),
             patch(
                 "routers.organization.update_organization_service",
                 new_callable=AsyncMock,
@@ -93,7 +91,6 @@ class TestUpdateOrganizationAccess:
         """Verify a login of the same organization still needs the superadmin role."""
         with (
             patch("dependencies.get_user_by_username", return_value=test_user._replace(role=role)),
-            patch("routers.organization.get_organization_id", return_value=sample_org_id),
         ):
             response, mock_svc = self._put(raw_client, auth_headers)
         assert response.status_code == expected

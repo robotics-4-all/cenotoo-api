@@ -125,7 +125,6 @@ All configuration is via environment variables. See `.env.example` for the full 
 | `CASSANDRA_PORT` | no | Cassandra port (default: `9042`) |
 | `CASSANDRA_USERNAME` | no | Cassandra username (empty = no auth) |
 | `CASSANDRA_PASSWORD` | no | Cassandra password |
-| `ORGANIZATION_ID` | no | Organization UUID |
 | `RATE_LIMIT_DEFAULT` | no | Global rate limit (default: `120/minute`) |
 | `RATE_LIMIT_AUTH` | no | Auth endpoint rate limit (default: `10/minute`) |
 | `OTLP_ENDPOINT` | no | OpenTelemetry exporter (empty = disabled) |
@@ -180,7 +179,6 @@ Ensure the API and its infrastructure services (Cassandra, Kafka) are running an
 |----------|---------|
 | `ADMIN_USERNAME` | Admin account for initial authentication |
 | `ADMIN_PASSWORD` | Admin account password |
-| `ORGANIZATION_ID` | UUID identifying the organization |
 | `JWT_SECRET_KEY` | Secret for signing JWT tokens (must not be default in production) |
 | `API_KEY_SECRET` | Secret for API key generation (must not be default in production) |
 
@@ -261,6 +259,15 @@ curl -X POST "$BASE_URL/api/v1/projects" \
     "description": "Smart building sensor network",
     "tags": ["building", "sensors"]
   }'
+```
+
+Creating a project requires superadmin privileges. Superadmins can add `?organization_id=<org_id>` to create it in another organization.
+
+Users who are not superadmins see only the projects assigned to them, and a new user has none. Assign the project with:
+
+```bash
+curl -X PUT "$BASE_URL/api/v1/organizations/<org_id>/users/operator1/projects/<project_id>" \
+  -H "Authorization: Bearer <token>"
 ```
 
 Response includes the `id` (UUID) of the created project, used in subsequent steps.

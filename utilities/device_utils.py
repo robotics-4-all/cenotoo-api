@@ -23,7 +23,7 @@ def get_device_by_id(device_id: uuid.UUID, project_id: uuid.UUID, organization_i
 
 
 def check_device_exists(device_id: uuid.UUID, project_id: uuid.UUID):
-    device = get_device_by_id(device_id, project_id, get_organization_id())
+    device = get_device_by_id(device_id, project_id, get_organization_id(project_id))
     if not device:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found.")
     return device

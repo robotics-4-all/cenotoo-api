@@ -13,9 +13,11 @@ from dependencies import check_organization_exists, get_current_user_from_jwt, v
 from models.common import MessageResponse, PaginatedResponse
 from models.user_models import Username, UserRequest, UserRoleUpdateRequest
 from services.user_service import (
+    assign_project_service,
     create_user_service,
     delete_user_service,
     get_all_users_service,
+    unassign_project_service,
     update_user_password_service,
     update_user_role_service,
 )
@@ -134,3 +136,27 @@ async def delete_user(
         Success message.
     """
     return await delete_user_service(organization_id, data.username, current_user)
+
+
+@router.put(
+    "/organizations/{organization_id}/users/{username}/projects/{project_id}",
+    response_model=MessageResponse,
+    summary="Assign project",
+    description="Give a user access to a project. Requires superadmin privileges.",
+    dependencies=[Depends(verify_superadmin)],
+)
+async def assign_project(organization_id: uuid.UUID, username: str, project_id: uuid.UUID):
+    """Give a user access to a project of the same organization."""
+    return await assign_project_service(organization_id, username, project_id)
+
+
+@router.delete(
+    "/organizations/{organization_id}/users/{username}/projects/{project_id}",
+    response_model=MessageResponse,
+    summary="Unassign project",
+    description="Remove a user's access to a project. Requires superadmin privileges.",
+    dependencies=[Depends(verify_superadmin)],
+)
+async def unassign_project(organization_id: uuid.UUID, username: str, project_id: uuid.UUID):
+    """Remove a user's access to a project."""
+    return await unassign_project_service(organization_id, username, project_id)

@@ -85,7 +85,7 @@ async def get_collection_statistics(
     limit: int | None = Query(None, description="Maximum number of results to return"),
 ):
     """Retrieve aggregated statistics for a collection's data."""
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     # Get names from IDs
     organization = get_organization_by_id(organization_id)
     organization_name = organization.organization_name

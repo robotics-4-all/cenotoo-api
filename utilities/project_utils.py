@@ -84,20 +84,28 @@ async def delete_project_in_db(project_id: uuid.UUID):
     return True
 
 
-async def get_all_organization_projects_from_db(organization_id: uuid.UUID):
-    """Retrieve all projects for an organization.
+async def get_all_organization_projects_from_db(
+    organization_id: uuid.UUID, user_id: uuid.UUID | None = None
+):
+    """Retrieve an organization's projects.
 
     Args:
         organization_id: UUID of the organization.
+        user_id: If given, return only the projects assigned to this user.
 
     Returns:
         List of project records.
     """
 
-    return pg_fetchall(
+    query = (
         "SELECT id, project_name, description, tags, creation_date, organization_id "
-        "FROM project WHERE organization_id=%s",
-        (organization_id,),
+        "FROM project WHERE organization_id=%s"
+    )
+    if user_id is None:
+        return pg_fetchall(query, (organization_id,))
+    return pg_fetchall(
+        query + " AND id IN (SELECT project_id FROM user_projects WHERE user_id=%s)",
+        (organization_id, user_id),
     )
 
 

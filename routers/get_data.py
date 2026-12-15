@@ -66,7 +66,7 @@ def get_data_from_collection(  # not async: FastAPI then runs the blocking query
 
     Returns 422 when more rows match than one request may read (`max_data_rows`).
     """
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     # Get names from IDs
     organization_name = get_organization_by_id(organization_id).organization_name
     project_name = get_project_by_id(project_id, organization_id).project_name

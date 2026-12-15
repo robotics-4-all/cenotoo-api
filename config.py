@@ -1,5 +1,5 @@
 # pylint: disable=too-few-public-methods
-from pydantic import AliasChoices, Field
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,10 +36,6 @@ class Settings(BaseSettings):
     postgres_password: str = Field(default="cenotoo", alias="POSTGRES_PASSWORD")
 
     api_key_secret: str = "default-api-key-secret"
-    organization_id: str = Field(
-        default="default-organization-id",
-        validation_alias=AliasChoices("ORGANIZATION_ID", "organization_id"),
-    )
     flink_sql_gateway_url: str = "http://localhost:8083"
 
     cors_origins: str = "*"

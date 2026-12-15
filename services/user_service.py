@@ -13,12 +13,15 @@ from core.validators import validate_password_strength
 from dependencies import contains_special_characters
 from models.user_models import UserRequest
 from services.auth_service import hash_password
+from utilities.project_utils import get_project_by_id
 from utilities.user_utils import (
+    assign_project_in_db,
     delete_user_from_db,
     get_all_users_in_organization,
     get_user_by_username,
     get_user_by_username_and_org_id,
     insert_user,
+    unassign_project_in_db,
     update_user_password_in_db,
     update_user_role_in_db,
 )
@@ -159,3 +162,35 @@ async def update_user_role_service(
 
     await update_user_role_in_db(user.id, role)
     return {"message": "User role updated successfully"}
+
+
+async def assign_project_service(organization_id: uuid.UUID, username: str, project_id: uuid.UUID):
+    """Give a user access to a project of the same organization.
+
+    Raises:
+        HTTPException: If the user or the project is not in the organization.
+    """
+    user = await get_user_by_username_and_org_id(username, organization_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not get_project_by_id(project_id, organization_id):
+        raise HTTPException(status_code=404, detail="Project not found in this organization")
+
+    await assign_project_in_db(user.id, project_id)
+    return {"message": "Project assigned successfully"}
+
+
+async def unassign_project_service(
+    organization_id: uuid.UUID, username: str, project_id: uuid.UUID
+):
+    """Remove a user's access to a project.
+
+    Raises:
+        HTTPException: If the user is not in the organization.
+    """
+    user = await get_user_by_username_and_org_id(username, organization_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    await unassign_project_in_db(user.id, project_id)
+    return {"message": "Project unassigned successfully"}

@@ -128,7 +128,8 @@ def _insert_dml(
 def _source_ddl_full(topic: str, fields: dict[str, str]) -> str:
     auth = _kafka_auth_props()
     col_lines = "\n".join(
-        f"  `{name}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')}," for name, ftype in fields.items()
+        f"  `{name.replace('`', '``')}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')},"
+        for name, ftype in fields.items()
     )
     return (
         f"CREATE TABLE KafkaSource (\n"
@@ -167,7 +168,8 @@ def _sink_ddl_custom(sink_topic: str) -> str:
 
 def get_source_ddl_display(fields: dict[str, str]) -> str:
     col_lines = "\n".join(
-        f"  `{name}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')}," for name, ftype in fields.items()
+        f"  `{name.replace('`', '``')}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')},"
+        for name, ftype in fields.items()
     )
     return (
         f"CREATE TABLE KafkaSource (\n"
@@ -183,7 +185,8 @@ def get_source_ddl_display(fields: dict[str, str]) -> str:
 def _source_ddl_named(topic: str, fields: dict[str, str], table_name: str) -> str:
     auth = _kafka_auth_props()
     col_lines = "\n".join(
-        f"  `{name}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')}," for name, ftype in fields.items()
+        f"  `{name.replace('`', '``')}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')},"
+        for name, ftype in fields.items()
     )
     return (
         f"CREATE TABLE {table_name} (\n"
@@ -204,7 +207,8 @@ def _source_ddl_named(topic: str, fields: dict[str, str], table_name: str) -> st
 
 def get_collection_ddl_display(table_name: str, fields: dict[str, str]) -> str:
     col_lines = "\n".join(
-        f"  `{name}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')}," for name, ftype in fields.items()
+        f"  `{name.replace('`', '``')}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')},"
+        for name, ftype in fields.items()
     )
     return (
         f"CREATE TABLE {table_name} (\n"

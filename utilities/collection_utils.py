@@ -255,9 +255,23 @@ async def delete_kafka_topic(organization_name: str, project_name: str, collecti
         ) from e
 
 
+def table_name_is_taken(organization_id: uuid.UUID, table_name: str) -> bool:
+    """Check if a collection already uses this Cassandra table.
+
+    Project "a_b" with collection "c" and project "a" with collection "b_c" both map to "a_b_c".
+    """
+    return bool(
+        pg_fetchone(
+            "SELECT c.id FROM collection c JOIN project p ON p.id = c.project_id "
+            "WHERE c.organization_id=%s AND p.project_name || '_' || c.collection_name = %s",
+            (organization_id, table_name),
+        )
+    )
+
+
 def check_collection_exists(collection_id: uuid.UUID, project_id: uuid.UUID):
     """Check if a collection exists and return it."""
-    collection = get_collection_by_id(collection_id, project_id, get_organization_id())
+    collection = get_collection_by_id(collection_id, project_id, get_organization_id(project_id))
     if not collection:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
     return collection

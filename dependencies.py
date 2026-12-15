@@ -14,7 +14,6 @@ import pandas as pd
 from fastapi import Depends, HTTPException, status
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, OAuth2PasswordBearer
 
-from config import settings
 from services.auth_service import verify_jwt_token
 from utilities.organization_utils import get_organization_by_id
 from utilities.postgres_connector import pg_fetchone
@@ -26,9 +25,16 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/token", auto_error=False)
 header_scheme = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-def get_organization_id() -> uuid.UUID:
-    """Return the configured organization ID."""
-    return uuid.UUID(settings.organization_id)
+def get_organization_id(project_id: uuid.UUID) -> uuid.UUID:
+    """Return the ID of the organization that owns the project.
+
+    Raises:
+        HTTPException: If the project does not exist.
+    """
+    project = pg_fetchone("SELECT organization_id FROM project WHERE id=%s", (project_id,))
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+    return project.organization_id
 
 
 def get_current_user_from_jwt(token: str = Depends(oauth2_scheme)):
@@ -130,27 +136,54 @@ def verify_superadmin(current_user: Any = Depends(get_current_user_from_jwt)):
     return current_user
 
 
-def verify_user_belongs_to_organization(
-    current_user=Depends(get_current_user_from_jwt),
+def get_selected_organization_id(
     organization_id: uuid.UUID | None = None,
-):
-    """Verify user belongs to the organization or is a superadmin.
+    current_user: Any = Depends(get_current_user_from_jwt),
+) -> uuid.UUID:
+    """Return the organization that a route without a project acts on.
 
     Args:
+        organization_id: Optional query parameter. Only superadmins may name another organization.
         current_user: The current authenticated user.
-        organization_id: Optional org ID (used by FastAPI DI).
 
     Returns:
-        The current user if authorized.
+        The named organization, or the user's own.
 
     Raises:
-        HTTPException: If user doesn't have access to the organization.
+        HTTPException: If the user may not select this organization, or it does not exist.
     """
-    del organization_id
-    if current_user.role != "superadmin" and current_user.organization_id != get_organization_id():
+    if organization_id is None or organization_id == current_user.organization_id:
+        return current_user.organization_id
+    if current_user.role != "superadmin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You don't have access to this organization.",
+        )
+    return check_organization_exists(organization_id).id
+
+
+def verify_project_access(
+    project_id: uuid.UUID, current_user: Any = Depends(get_current_user_from_jwt)
+):
+    """Verify that a login may use a project. Every project route relies on this check.
+
+    Args:
+        project_id: The project UUID being accessed.
+        current_user: The current authenticated user.
+
+    Returns:
+        The current user if they are a superadmin or the project is assigned to them.
+
+    Raises:
+        HTTPException: If the project is not assigned to the user.
+    """
+    if current_user.role != "superadmin" and not pg_fetchone(
+        "SELECT up.project_id FROM user_projects up JOIN project p ON p.id = up.project_id "
+        "WHERE up.user_id=%s AND up.project_id=%s AND p.organization_id=%s",
+        (current_user.id, project_id, current_user.organization_id),
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="You cannot access this project"
         )
     return current_user
 
@@ -175,7 +208,7 @@ def verify_endpoint_access(
     """
     roles = ["master", "read", "write"]
     if jwt_token:
-        return verify_user_belongs_to_organization(get_current_user_from_jwt(jwt_token))
+        return verify_project_access(project_id, get_current_user_from_jwt(jwt_token))
     if api_key:
         return verify_api_key_access(project_id, roles, api_key)
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No credentials provided")
@@ -200,7 +233,7 @@ def verify_master_access(
         HTTPException: If no valid master credentials provided.
     """
     if jwt_token:
-        return verify_user_belongs_to_organization(get_current_user_from_jwt(jwt_token))
+        return verify_project_access(project_id, get_current_user_from_jwt(jwt_token))
     if api_key:
         return verify_api_key_access(project_id, ["master"], api_key)
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No credentials provided")
@@ -225,7 +258,7 @@ def verify_write_access(
         HTTPException: If no valid write credentials provided.
     """
     if jwt_token:
-        return verify_user_belongs_to_organization(get_current_user_from_jwt(jwt_token))
+        return verify_project_access(project_id, get_current_user_from_jwt(jwt_token))
     if api_key:
         return verify_api_key_access(project_id, ["write", "master"], api_key)
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No credentials provided")

@@ -31,7 +31,7 @@ async def get_key_statistics(
     key: str,
 ):
     """Retrieve statistics for a specific key in a collection."""
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
 
     # Get names from IDs
     organization_name = get_organization_by_id(organization_id).organization_name

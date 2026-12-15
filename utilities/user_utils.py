@@ -88,12 +88,18 @@ async def get_all_users_in_organization(organization_id: uuid.UUID):
         organization_id: UUID of the organization.
 
     Returns:
-        List of user dictionaries with username and role.
+        List of user dictionaries with username, role, and assigned project IDs.
     """
     users = pg_fetchall(
-        "SELECT id, username, role FROM users WHERE organization_id=%s", (organization_id,)
+        "SELECT id, username, role, "
+        "ARRAY(SELECT project_id FROM user_projects WHERE user_id = users.id) AS projects "
+        "FROM users WHERE organization_id=%s",
+        (organization_id,),
     )
-    return [{"username": user.username, "role": user.role or "member"} for user in users]
+    return [
+        {"username": user.username, "role": user.role or "member", "projects": user.projects}
+        for user in users
+    ]
 
 
 async def update_user_role_in_db(user_id: uuid.UUID, role: str):
@@ -104,3 +110,18 @@ async def update_user_role_in_db(user_id: uuid.UUID, role: str):
         role: The new role to assign.
     """
     pg_execute("UPDATE users SET role=%s WHERE id=%s", (role, user_id))
+
+
+async def assign_project_in_db(user_id: uuid.UUID, project_id: uuid.UUID):
+    """Give a user access to a project. Does nothing if they already have it."""
+    pg_execute(
+        "INSERT INTO user_projects (user_id, project_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+        (user_id, project_id),
+    )
+
+
+async def unassign_project_in_db(user_id: uuid.UUID, project_id: uuid.UUID):
+    """Remove a user's access to a project."""
+    pg_execute(
+        "DELETE FROM user_projects WHERE user_id=%s AND project_id=%s", (user_id, project_id)
+    )

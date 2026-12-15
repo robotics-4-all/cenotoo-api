@@ -1,12 +1,13 @@
 """Organization management endpoints."""
 
+import uuid
+
 from fastapi import APIRouter, Depends
 
 from dependencies import (
     check_organization_exists,
-    get_organization_id,
+    get_selected_organization_id,
     verify_superadmin,
-    verify_user_belongs_to_organization,
 )
 from models.organization_models import (
     OrganizationCreateRequest,
@@ -51,18 +52,19 @@ async def list_organizations():
     "/organization",
     tags=[TAG],
     response_model=OrganizationResponse,
-    dependencies=[Depends(verify_user_belongs_to_organization)],
 )
-async def get_organization_info():
-    """Retrieve information for the current organization."""
-    organization = check_organization_exists(get_organization_id())
+async def get_organization_info(organization_id: uuid.UUID = Depends(get_selected_organization_id)):
+    """Retrieve the user's organization. Superadmins may select another one."""
+    organization = check_organization_exists(organization_id)
     return await get_organization_info_service(organization)
 
 
 @router.put("/organization", tags=[TAG], dependencies=[Depends(verify_superadmin)])
-async def update_organization(data: OrganizationUpdateRequest):
-    """Update the current organization. Requires superadmin privileges."""
-    organization_id = get_organization_id()
+async def update_organization(
+    data: OrganizationUpdateRequest,
+    organization_id: uuid.UUID = Depends(get_selected_organization_id),
+):
+    """Update the selected organization. Requires superadmin privileges."""
     return await update_organization_service(organization_id, data)
 
 
@@ -71,7 +73,7 @@ async def update_organization(data: OrganizationUpdateRequest):
     tags=[TAG],
     dependencies=[Depends(verify_superadmin)],
 )
-async def delete_organization():
-    """Delete the current organization and its Cassandra keyspace."""
-    organization = check_organization_exists(get_organization_id())
+async def delete_organization(organization_id: uuid.UUID = Depends(get_selected_organization_id)):
+    """Delete the selected organization and its Cassandra keyspace."""
+    organization = check_organization_exists(organization_id)
     return await delete_organization_service(organization)

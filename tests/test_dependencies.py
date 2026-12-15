@@ -71,50 +71,6 @@ class TestGetCurrentUserFromJwt:
 
 
 # ===================================================================
-# verify_user_belongs_to_organization  (lines 141-143)
-# ===================================================================
-
-
-class TestVerifyUserBelongsToOrganization:
-    """Test organization membership verification."""
-
-    @patch("dependencies.get_organization_id")
-    def test_superadmin_passes(self, mock_get_org_id):
-        """Test that a superadmin user passes organization verification."""
-        mock_get_org_id.return_value = _org_id
-        from dependencies import verify_user_belongs_to_organization
-
-        result = verify_user_belongs_to_organization(
-            current_user=_superadmin, organization_id=_org_id
-        )
-        assert result == _superadmin
-
-    @patch("dependencies.get_organization_id")
-    def test_same_org_passes(self, mock_get_org_id):
-        """Test that a user belonging to the same organization passes verification."""
-        mock_get_org_id.return_value = _org_id
-        from dependencies import verify_user_belongs_to_organization
-
-        result = verify_user_belongs_to_organization(
-            current_user=_regular_user, organization_id=_org_id
-        )
-        assert result == _regular_user
-
-    @patch("dependencies.get_organization_id")
-    def test_different_org_raises(self, mock_get_org_id):
-        """Test that a user from a different organization raises a 403 error."""
-        mock_get_org_id.return_value = _org_id
-        from dependencies import verify_user_belongs_to_organization
-
-        with pytest.raises(HTTPException) as exc_info:
-            verify_user_belongs_to_organization(
-                current_user=_other_org_user, organization_id=_org_id
-            )
-        assert exc_info.value.status_code == 403
-        assert "access" in exc_info.value.detail.lower()
-
-
-# ===================================================================
 # verify_endpoint_access  (lines 164-169)
 # ===================================================================
 
@@ -122,7 +78,7 @@ class TestVerifyUserBelongsToOrganization:
 class TestVerifyEndpointAccess:
     """Test dual-auth endpoint access."""
 
-    @patch("dependencies.verify_user_belongs_to_organization")
+    @patch("dependencies.verify_project_access")
     @patch("dependencies.get_current_user_from_jwt")
     def test_with_jwt(self, mock_jwt, mock_org):
         """Test that endpoint access is granted with a valid JWT token."""
@@ -165,7 +121,7 @@ class TestVerifyEndpointAccess:
 class TestVerifyMasterAccess:
     """Test master-level access verification."""
 
-    @patch("dependencies.verify_user_belongs_to_organization")
+    @patch("dependencies.verify_project_access")
     @patch("dependencies.get_current_user_from_jwt")
     def test_with_jwt(self, mock_jwt, mock_org):
         """Test that master access is granted with a valid JWT token."""
@@ -207,7 +163,7 @@ class TestVerifyMasterAccess:
 class TestVerifyWriteAccess:
     """Test write-level access verification."""
 
-    @patch("dependencies.verify_user_belongs_to_organization")
+    @patch("dependencies.verify_project_access")
     @patch("dependencies.get_current_user_from_jwt")
     def test_with_jwt(self, mock_jwt, mock_org):
         """Test that write access is granted with a valid JWT token."""
