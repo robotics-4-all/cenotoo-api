@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query
 
 from dependencies import get_current_user_from_jwt, get_selected_organization_id, verify_admin
 from models.common import MessageResponse, PaginatedResponse
-from models.user_models import Username, UserRequest, UserRoleUpdateRequest
+from models.user_models import CurrentUserResponse, Username, UserRequest, UserRoleUpdateRequest
 from services.user_service import (
     assign_project_service,
     create_user_service,
@@ -26,6 +26,21 @@ from services.user_service import (
 router = APIRouter(
     tags=["Organization User Management"], dependencies=[Depends(get_selected_organization_id)]
 )
+
+
+@router.get(
+    "/users/me",
+    response_model=CurrentUserResponse,
+    summary="Get current user",
+    description="Return the username, role and organization of the logged-in user.",
+)
+async def get_current_user(current_user: Any = Depends(get_current_user_from_jwt)):
+    """Return the identity and role of the logged-in user."""
+    return CurrentUserResponse(
+        username=current_user.username,
+        role=current_user.role or "member",
+        organization_id=current_user.organization_id,
+    )
 
 
 @router.post(
