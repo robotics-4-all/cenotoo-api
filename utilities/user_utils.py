@@ -88,16 +88,27 @@ async def get_all_users_in_organization(organization_id: uuid.UUID):
         organization_id: UUID of the organization.
 
     Returns:
-        List of user dictionaries with username, role, and assigned project IDs.
+        List of user dictionaries with username, role, organization, and
+        assigned project IDs.
     """
     users = pg_fetchall(
-        "SELECT id, username, role, "
+        "SELECT users.id, users.username, users.role, users.organization_id, "
+        "organization.organization_name, "
         "ARRAY(SELECT project_id FROM user_projects WHERE user_id = users.id) AS projects "
-        "FROM users WHERE organization_id=%s",
+        "FROM users "
+        "JOIN organization ON organization.id = users.organization_id "
+        "WHERE users.organization_id=%s OR users.role = 'superadmin' "
+        "ORDER BY users.username",
         (organization_id,),
     )
     return [
-        {"username": user.username, "role": user.role or "member", "projects": user.projects}
+        {
+            "username": user.username,
+            "role": user.role or "member",
+            "organization_id": user.organization_id,
+            "organization_name": user.organization_name,
+            "projects": user.projects,
+        }
         for user in users
     ]
 

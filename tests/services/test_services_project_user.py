@@ -664,3 +664,4 @@ class TestGetAllUsersService:
         assert "users" in result
         assert len(result["users"]) == 2
         mock_get_all.assert_awaited_once_with(_org_id)
+
