@@ -3,6 +3,7 @@ import logging
 import uuid
 from typing import Any
 
+from confluent_kafka import KafkaError, KafkaException
 from confluent_kafka.admin import NewTopic
 from fastapi import HTTPException, status
 
@@ -221,6 +222,13 @@ async def create_kafka_topic(organization_name: str, project_name: str, collecti
         try:
             f.result()  # The result itself is None
             print(f"Topic {topic} created successfully")
+        except KafkaException as e:
+            # A failed create can leave the topic behind; reuse it like CREATE TABLE IF NOT EXISTS
+            if e.args[0].code() == KafkaError.TOPIC_ALREADY_EXISTS:
+                continue
+            raise HTTPException(
+                status_code=500, detail=f"Failed to create Kafka topic {topic}: {str(e)}"
+            ) from e
         except Exception as e:
             print(f"Failed to create topic {topic}: {e}")
             raise HTTPException(

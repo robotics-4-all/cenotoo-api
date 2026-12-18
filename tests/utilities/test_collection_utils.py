@@ -4,6 +4,7 @@ from collections import namedtuple
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from confluent_kafka import KafkaError, KafkaException
 from fastapi import HTTPException
 
 from models.collection_models import CollectionCreateRequest, CollectionUpdateRequest
@@ -294,6 +295,17 @@ class TestCreateCassandraTable:
 
         assert exc_info.value.status_code == 500
 
+
+    @pytest.mark.asyncio
+    async def test_existing_topic_is_reused(self):
+        """Verify a topic left by a failed create does not block a retry."""
+        mock_future = MagicMock()
+        mock_future.result.side_effect = KafkaException(KafkaError(KafkaError.TOPIC_ALREADY_EXISTS))
+        mock_admin = MagicMock()
+        mock_admin.create_topics.return_value = {"org.proj.coll": mock_future}
+
+        with patch("utilities.collection_utils.get_kafka_admin_client", return_value=mock_admin):
+            await create_kafka_topic("org", "proj", "coll")
 
 class TestDeleteKafkaTopic:
     """Tests for delete_kafka_topic."""
