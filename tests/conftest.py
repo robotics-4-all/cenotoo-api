@@ -140,6 +140,7 @@ def _patch_kafka():
     """Patch Kafka so no test connects to a real broker."""
     mock_admin = MagicMock()
     mock_producer = MagicMock()
+    mock_producer.flush.return_value = 0
 
     with (
         patch("utilities.kafka_connector.get_kafka_admin_client", return_value=mock_admin),

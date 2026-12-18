@@ -390,6 +390,36 @@ class TestGetDataEndpoints:
     @patch("routers.get_data.get_collection_by_id")
     @patch("routers.get_data.get_project_by_id")
     @patch("routers.get_data.get_organization_by_id")
+    def test_get_data_filters_cannot_inject_cql(
+        self,
+        mock_org,
+        mock_proj,
+        mock_coll,
+        client,
+        sample_project_id,
+        sample_collection_id,
+    ):
+        """A quote in a filter value is escaped; a quote in a property name is rejected."""
+        self._setup_name_mocks(mock_org, mock_proj, mock_coll)
+        schema_rows = self._make_schema_rows({"key": "text"})
+        data_rows = self._make_data_rows([], ["key"])
+        url = f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/get_data"
+
+        self.mock_session.execute.side_effect = [schema_rows, data_rows]
+        value = [{"property_name": "key", "operator": "eq", "property_value": "a' --"}]
+        response = client.get(url, params={"filters": json.dumps(value)})
+        assert response.status_code == 200
+        query = self.mock_session.execute.call_args_list[-1].args[0]
+        assert "\"key\" = 'a'' --' LIMIT" in query
+
+        self.mock_session.execute.side_effect = [schema_rows]
+        name = [{"property_name": "key\" > '' --", "operator": "eq", "property_value": "x"}]
+        response = client.get(url, params={"filters": json.dumps(name)})
+        assert response.status_code == 422
+
+    @patch("routers.get_data.get_collection_by_id")
+    @patch("routers.get_data.get_project_by_id")
+    @patch("routers.get_data.get_organization_by_id")
     def test_get_data_decimal_conversion(
         self,
         mock_org,

@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import datetime
 import io
@@ -12,14 +13,13 @@ from dependencies import (
     get_organization_id,
     verify_write_access,
 )
-from routers.send_data import validate_message_against_simple_schema
+from routers.send_data import send_to_kafka, validate_message_against_simple_schema
 from utilities.collection_utils import (
     check_collection_exists,
     fetch_collection_schema,
     get_collection_by_id,
     insert_data_into_table,
 )
-from utilities.kafka_connector import get_kafka_producer
 from utilities.organization_utils import get_organization_by_id
 from utilities.project_utils import get_project_by_id
 
@@ -136,16 +136,7 @@ async def import_data(
             errors.append({"row": i, "error": final_error})
 
     if valid_messages:
-        kafka_producer = get_kafka_producer()
-        for i, message_data in enumerate(valid_messages):
-            message_key = message_data["key"]
-            kafka_value = {k: v for k, v in message_data.items() if k != "key"}
-            kafka_producer.produce(
-                topic_name, key=message_key, value=json.dumps(kafka_value, default=str)
-            )
-            if (i + 1) % 1000 == 0:
-                kafka_producer.flush()
-        kafka_producer.flush()
+        await asyncio.to_thread(send_to_kafka, topic_name, valid_messages)
 
         await insert_data_into_table(
             organization_name, project_name, collection_name, valid_messages

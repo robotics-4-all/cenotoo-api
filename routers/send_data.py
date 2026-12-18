@@ -1,7 +1,8 @@
+import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 
@@ -21,7 +22,6 @@ from utilities.project_utils import get_project_by_id
 from utilities.rule_utils import evaluate_and_fire_rules
 
 logger = logging.getLogger(__name__)
-flush_threshold = 1
 router = APIRouter(dependencies=[Depends(check_project_exists)])
 TAG = "Send Data"
 
@@ -120,36 +120,12 @@ def validate_message_against_simple_schema(
     return len(errors) == 0, "; ".join(errors)
 
 
-@router.post(
-    "/projects/{project_id}/collections/{collection_id}/send_data",
-    tags=[TAG],
-    dependencies=[Depends(check_collection_exists), Depends(verify_write_access)],
-)
-async def send_data_to_collection(
-    project_id: uuid.UUID,
-    collection_id: uuid.UUID,
-    background_tasks: BackgroundTasks,
-    data: dict | list[dict] = Body(...),
-):
-    """Validate and send data to a collection's Kafka topic."""
-    kafka_producer = get_kafka_producer()
+def prepare_messages(data: dict | list[dict], schema: dict[str, str]) -> list[dict]:
+    """Validate messages against the schema and add key, timestamp and day.
 
-    organization_id = get_organization_id(project_id)
-    organization_name = get_organization_by_id(organization_id).organization_name
-    project_name = get_project_by_id(project_id, organization_id).project_name
-    collection = get_collection_by_id(collection_id, project_id, organization_id)
-    collection_name = collection.collection_name
-    topic_name = f"{organization_name}.{project_name}.{collection_name}"
-
-    # Get the collection's schema
-    schema = await fetch_collection_schema(organization_name, project_name, collection_name)
-    logger.debug("Schema for collection '%s': %s", collection_name, schema)
-
-    if not schema:
-        raise HTTPException(
-            status_code=400, detail=f"Collection '{collection_name}' does not have a defined schema"
-        )
-
+    Raises:
+        HTTPException: 400 listing every invalid message, if any message is invalid.
+    """
     # Format data as a list of messages
     messages = [data] if isinstance(data, dict) else data
 
@@ -179,7 +155,7 @@ async def send_data_to_collection(
             message["key"] = "key"
 
         if "timestamp" not in message:
-            message["timestamp"] = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+            message["timestamp"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             logger.debug("Added missing 'timestamp' field to message %d", i)
         # Convert the 'timestamp' string to a datetime object and extract 'day'
         try:
@@ -199,7 +175,6 @@ async def send_data_to_collection(
         final_is_valid, final_error = validate_message_against_simple_schema(message, schema)
 
         if final_is_valid:
-            message["id"] = str(uuid.uuid4())
             valid_messages.append(message)
         else:
             invalid_messages.append(
@@ -210,9 +185,6 @@ async def send_data_to_collection(
                     "error": final_error,
                 }
             )
-
-    logger.debug("Valid messages: %s", valid_messages)
-    logger.debug("Invalid messages: %s", invalid_messages)
 
     # If there are invalid messages, return detailed error
     if invalid_messages:
@@ -227,15 +199,71 @@ async def send_data_to_collection(
                 "schema": schema,
             },
         )
+    return valid_messages
 
-    for i, message_data in enumerate(valid_messages):
-        message_key = message_data["key"]
-        kafka_value = {k: v for k, v in message_data.items() if k != "key"}
-        kafka_producer.produce(topic_name, key=message_key, value=json.dumps(kafka_value))
-        if (i + 1) % flush_threshold == 0:
-            kafka_producer.flush()
 
-    kafka_producer.flush()
+def send_to_kafka(topic: str, messages: list[dict], timeout: float = 10.0) -> None:
+    """Produce messages keyed by their "key" field and wait until Kafka has them all.
+
+    Blocking: call it in a thread from async code.
+
+    Raises:
+        HTTPException: 503 if Kafka did not confirm every message within the timeout.
+    """
+    producer = get_kafka_producer()
+    failures: list = []
+
+    def on_delivery(err, _msg):
+        if err is not None:
+            failures.append(err)
+
+    for message in messages:
+        value = json.dumps({k: v for k, v in message.items() if k != "key"}, default=str)
+        try:
+            producer.produce(topic, key=message["key"], value=value, on_delivery=on_delivery)
+        except BufferError:
+            producer.flush(timeout)  # local queue full: drain it, then retry once
+            producer.produce(topic, key=message["key"], value=value, on_delivery=on_delivery)
+        producer.poll(0)
+
+    if producer.flush(timeout) > 0 or failures:
+        logger.error("Kafka did not confirm messages for %s: %s", topic, failures[:3])
+        raise HTTPException(status_code=503, detail="Kafka is unavailable; data was not stored.")
+
+
+@router.post(
+    "/projects/{project_id}/collections/{collection_id}/send_data",
+    tags=[TAG],
+    dependencies=[Depends(check_collection_exists), Depends(verify_write_access)],
+)
+async def send_data_to_collection(
+    project_id: uuid.UUID,
+    collection_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    data: dict | list[dict] = Body(...),
+):
+    """Validate and send data to a collection's Kafka topic."""
+    organization_id = get_organization_id(project_id)
+    organization_name = get_organization_by_id(organization_id).organization_name
+    project_name = get_project_by_id(project_id, organization_id).project_name
+    collection = get_collection_by_id(collection_id, project_id, organization_id)
+    collection_name = collection.collection_name
+    topic_name = f"{organization_name}.{project_name}.{collection_name}"
+
+    # Get the collection's schema
+    schema = await fetch_collection_schema(organization_name, project_name, collection_name)
+    logger.debug("Schema for collection '%s': %s", collection_name, schema)
+
+    if not schema:
+        raise HTTPException(
+            status_code=400, detail=f"Collection '{collection_name}' does not have a defined schema"
+        )
+
+    valid_messages = prepare_messages(data, schema)
+    for message in valid_messages:
+        message["id"] = str(uuid.uuid4())
+
+    await asyncio.to_thread(send_to_kafka, topic_name, valid_messages)
 
     background_tasks.add_task(
         evaluate_and_fire_rules, project_id, collection_id, organization_id, valid_messages

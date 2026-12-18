@@ -3,7 +3,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from dependencies import contains_special_characters
+from core.validators import contains_special_characters
 from models.organization_models import (
     OrganizationCreateRequest,
     OrganizationResponse,

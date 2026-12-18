@@ -9,8 +9,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from core.validators import validate_password_strength
-from dependencies import ADMIN_ROLES, contains_special_characters
+from core.validators import contains_special_characters, validate_password_strength
+from dependencies import ADMIN_ROLES
 from models.user_models import UserRequest
 from services.auth_service import hash_password
 from utilities.project_utils import get_project_by_id

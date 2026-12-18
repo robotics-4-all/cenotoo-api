@@ -2,7 +2,8 @@ import uuid
 
 from fastapi import HTTPException
 
-from dependencies import contains_special_characters, get_organization_by_id
+from core.validators import contains_special_characters
+from dependencies import get_organization_by_id
 from models.project_models import ProjectCreateRequest, ProjectResponse, ProjectUpdateRequest
 from utilities.project_utils import (
     create_project_in_db,

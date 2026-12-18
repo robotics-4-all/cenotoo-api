@@ -44,6 +44,16 @@ class TestUserEndpoints:
         )
         assert response.status_code == 422
 
+    def test_unknown_role_returns_422(self, client, sample_org_id):
+        """Verify a role outside member/admin/superadmin is rejected on create and update."""
+        users = f"/api/v1/organizations/{sample_org_id}/users"
+        response = client.post(
+            users, json={"username": "u", "password": "Aa1!aaaa", "role": "Admin"}
+        )
+        assert response.status_code == 422
+        response = client.put(f"{users}/update_role", json={"username": "u", "role": "root"})
+        assert response.status_code == 422
+
     def test_list_users(self, client, sample_org_id):
         """Verify listing users returns 200."""
         with patch("routers.users.get_all_users_service", new_callable=AsyncMock) as mock_svc:

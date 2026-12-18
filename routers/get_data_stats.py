@@ -13,7 +13,6 @@ from core.aggregation import aggregate_data
 from core.filters import generate_filter_condition_parameterized, or_to_in
 from dependencies import (
     check_project_exists,
-    generate_filter_condition,
     get_organization_id,
     verify_endpoint_access,
 )
@@ -126,6 +125,12 @@ async def get_collection_statistics(
             raise HTTPException(status_code=422, detail="attribute is required when stat=distinct")
 
         try:
+            schema = _get_schema(session, organization_name, project_name, collection_name)
+            if attribute not in schema:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Attribute '{attribute}' does not exist in the collection schema.",
+                )
             # For distinct operations, we return distinct values with min/max timestamps per key
             # Get key, attribute, and timestamp for grouping and analysis
 
@@ -139,11 +144,12 @@ async def get_collection_statistics(
                 for f in filters_list:
                     if f["operator"] == "or":
                         f = or_to_in(f["operands"])
-                    filter_condition = generate_filter_condition(
+                    frag, fparams = generate_filter_condition_parameterized(
                         f["property_name"], f["operator"], f["property_value"]
                     )
-                    if filter_condition:
-                        conditions.append(filter_condition)
+                    if frag:
+                        conditions.append(frag)
+                        params.extend(fparams)
 
             if ts_from and ts_to:
                 conditions.append('"timestamp" >= %s AND "timestamp" <= %s')

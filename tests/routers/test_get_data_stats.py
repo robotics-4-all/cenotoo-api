@@ -31,6 +31,13 @@ class TestGetDataStatsEndpoints:
         mock_proj.return_value = MagicMock(project_name="test_project")
         mock_coll.return_value = MagicMock(collection_name="test_collection")
 
+    def _distinct_rows(self, data_rows):
+        """Queue the schema lookup, then the data rows, for a distinct request."""
+        schema_rows = self._make_schema_rows(
+            {"key": "text", "temperature": "float", "timestamp": "timestamp"}
+        )
+        self.mock_session.execute.side_effect = [schema_rows, data_rows]
+
     def _make_schema_rows(self, schema_dict):
         SchemaRow = namedtuple("SchemaRow", ["column_name", "type"])
         return [SchemaRow(column_name=k, type=v) for k, v in schema_dict.items()]
@@ -129,7 +136,7 @@ class TestGetDataStatsEndpoints:
             DataRow(key="sensor1", temperature=25.0, timestamp=datetime(2024, 1, 1, 12, 0)),
         ]
 
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         response = client.get(
             f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/statistics",
@@ -251,7 +258,6 @@ class TestGetDataStatsEndpoints:
     # ------------------------------------------------------------------
     # Distinct: filters (OR + regular) — covers lines 75-92, 103
     # ------------------------------------------------------------------
-    @patch("routers.get_data_stats.generate_filter_condition")
     @patch("routers.get_data_stats.get_collection_by_id")
     @patch("routers.get_data_stats.get_project_by_id")
     @patch("routers.get_data_stats.get_organization_by_id")
@@ -260,20 +266,18 @@ class TestGetDataStatsEndpoints:
         mock_org,
         mock_proj,
         mock_coll,
-        mock_gen_filter,
         client,
         sample_project_id,
         sample_collection_id,
     ):
         """Verify getting distinct stats with filters returns 200."""
         self._setup_name_mocks(mock_org, mock_proj, mock_coll)
-        mock_gen_filter.return_value = "\"key\" = 'sensor1'"
 
         DataRow = namedtuple("DataRow", ["key", "temperature", "timestamp"])
         data_rows = [
             DataRow(key="sensor1", temperature=25.0, timestamp=datetime(2024, 1, 1, 10, 0)),
         ]
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         filters_param = json.dumps(
             [
@@ -281,7 +285,7 @@ class TestGetDataStatsEndpoints:
                 {
                     "operator": "or",
                     "operands": [
-                        {"property_name": "temperature", "operator": "gt", "property_value": 20},
+                        {"property_name": "temperature", "operator": "eq", "property_value": 20},
                     ],
                 },
             ]
@@ -299,7 +303,10 @@ class TestGetDataStatsEndpoints:
         data = response.json()
         assert data["stat"] == "distinct"
         assert data["total_keys"] == 1
-        assert mock_gen_filter.call_count >= 2
+        # Filter values travel as bind parameters, never inside the CQL text
+        query, params = self.mock_session.execute.call_args_list[-1].args
+        assert "sensor1" not in query
+        assert params[:2] == ["sensor1", 20]
 
     # ------------------------------------------------------------------
     # Distinct: start_time AND end_time — covers line 96
@@ -323,7 +330,7 @@ class TestGetDataStatsEndpoints:
         data_rows = [
             DataRow(key="sensor1", temperature=25.0, timestamp=datetime(2024, 1, 1, 10, 0)),
         ]
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         response = client.get(
             f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/statistics",
@@ -360,7 +367,7 @@ class TestGetDataStatsEndpoints:
         data_rows = [
             DataRow(key="sensor1", temperature=25.0, timestamp=datetime(2024, 1, 1, 10, 0)),
         ]
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         response = client.get(
             f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/statistics",
@@ -396,7 +403,7 @@ class TestGetDataStatsEndpoints:
         data_rows = [
             DataRow(key="sensor1", temperature=25.0, timestamp=datetime(2024, 1, 1, 10, 0)),
         ]
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         response = client.get(
             f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/statistics",
@@ -449,7 +456,7 @@ class TestGetDataStatsEndpoints:
                 key="sensor1", temperature=FakeDecimal(25.5), timestamp=datetime(2024, 1, 1, 10, 0)
             ),
         ]
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         response = client.get(
             f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/statistics",
@@ -486,7 +493,7 @@ class TestGetDataStatsEndpoints:
             DataRow(key="alpha", temperature=25.0, timestamp=datetime(2024, 1, 1, 10, 0)),
             DataRow(key="beta", temperature=26.0, timestamp=datetime(2024, 1, 1, 11, 0)),
         ]
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         response = client.get(
             f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/statistics",
@@ -526,7 +533,7 @@ class TestGetDataStatsEndpoints:
             DataRow(key="sensor1", temperature=26.0, timestamp=datetime(2024, 1, 1, 8, 0)),
             DataRow(key="sensor1", temperature=27.0, timestamp=datetime(2024, 1, 3, 15, 0)),
         ]
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         response = client.get(
             f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/statistics",
@@ -594,7 +601,7 @@ class TestGetDataStatsEndpoints:
             DataRow(key="sensor1", temperature=25.0, timestamp=datetime(2024, 1, 1, 10, 0))
         ] * cap
 
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         response = client.get(
             f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/statistics",
@@ -628,7 +635,7 @@ class TestGetDataStatsEndpoints:
             DataRow(key="sensor1", temperature=25.0, timestamp=datetime(2024, 1, 1, 10, 0)),
             DataRow(key="sensor1", temperature=26.0, timestamp=datetime(2024, 1, 2, 10, 0)),
         ]
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         mock_aggregate.return_value = [
             {"key": "sensor1", "interval_start": datetime(2024, 1, 1), "distinct_temperature": 1}
@@ -666,7 +673,7 @@ class TestGetDataStatsEndpoints:
         data_rows = [
             DataRow(key="sensor1", temperature=25.0, timestamp=datetime(2024, 1, 1, 10, 0)),
         ]
-        self.mock_session.execute.return_value = data_rows
+        self._distinct_rows(data_rows)
 
         response = client.get(
             f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/statistics",

@@ -8,11 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from config import settings
-from core.filters import or_to_in
+from core.filters import generate_filter_condition, or_to_in
 from core.validators import validate_cql_identifier
 from dependencies import (
     check_project_exists,
-    generate_filter_condition,
     get_organization_id,
     verify_endpoint_access,
 )
