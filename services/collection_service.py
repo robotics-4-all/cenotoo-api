@@ -82,8 +82,9 @@ async def delete_collection_service(
     project_name = project.project_name
     collection_name = collection.collection_name
 
-    await delete_cassandra_table(organization_id, project_id, collection_id)
+    # Topic first, so the writer stops receiving messages for a table about to go
     await delete_kafka_topic(organization_name, project_name, collection_name)
+    await delete_cassandra_table(organization_id, project_id, collection_id)
     await delete_collection_from_db(collection_id)
 
     return {"message": "Collection deleted successfully"}
