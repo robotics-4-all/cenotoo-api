@@ -1,3 +1,5 @@
+"""Tests for the authentication dependencies."""
+
 import uuid
 from collections import namedtuple
 from unittest.mock import patch

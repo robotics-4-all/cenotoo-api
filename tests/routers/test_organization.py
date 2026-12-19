@@ -1,3 +1,5 @@
+"""Tests for the organization endpoints."""
+
 import uuid
 from collections import namedtuple
 from datetime import datetime

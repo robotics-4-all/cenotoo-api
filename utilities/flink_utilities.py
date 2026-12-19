@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments
+"""Helpers for building and submitting Flink jobs."""
+
 import logging
 from typing import Any
 
@@ -41,7 +44,8 @@ _UNIT_FLINK: dict[str, str] = {
 
 def build_sink_topic(org: str, project: str, collection: str, job: GuidedJobRequest) -> str:
     """Build the stats sink topic name for a guided job."""
-    return f"{org}.{project}.{collection}.stats.{job.window_size}{job.unit}.{job.metric}.{job.attribute}"
+    window = f"{job.window_size}{job.unit}"
+    return f"{org}.{project}.{collection}.stats.{window}.{job.metric}.{job.attribute}"
 
 
 def _kafka_auth_props(indent: str = "  ") -> str:
@@ -50,7 +54,8 @@ def _kafka_auth_props(indent: str = "  ") -> str:
     return (
         f"\n{indent}'properties.security.protocol' = '{settings.kafka_security_protocol}',"
         f"\n{indent}'properties.sasl.mechanism' = '{settings.kafka_sasl_mechanism}',"
-        f"\n{indent}'properties.sasl.jaas.config' = 'org.apache.kafka.common.security.scram.ScramLoginModule"
+        f"\n{indent}'properties.sasl.jaas.config' = "
+        "'org.apache.kafka.common.security.scram.ScramLoginModule"
         f' required username="{settings.kafka_username}" password="{settings.kafka_password}";\','
     )
 
@@ -109,9 +114,18 @@ def _insert_dml(
         end_expr = f"TUMBLE_END(`proc_time`, INTERVAL '{window_size}' {flink_unit})"
     else:
         step = sliding_step or 1
-        window_expr = f"HOP(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' {flink_unit})"
-        start_expr = f"HOP_START(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' {flink_unit})"
-        end_expr = f"HOP_END(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' {flink_unit})"
+        window_expr = (
+            f"HOP(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' "
+            f"{flink_unit})"
+        )
+        start_expr = (
+            f"HOP_START(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' "
+            f"{flink_unit})"
+        )
+        end_expr = (
+            f"HOP_END(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' "
+            f"{flink_unit})"
+        )
 
     return (
         f"INSERT INTO KafkaSink\n"

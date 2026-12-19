@@ -1,3 +1,4 @@
+# pylint: disable=too-few-public-methods
 """Unit tests for project, project-key, and user service modules.
 
 Covers:

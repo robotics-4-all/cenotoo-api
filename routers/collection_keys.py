@@ -1,3 +1,4 @@
+# pylint: disable=too-many-locals
 """Collection key statistics endpoints.
 
 This module provides API endpoints for retrieving statistics about specific
@@ -9,6 +10,7 @@ from collections import Counter
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from core.validators import cql_table
 from dependencies import check_project_exists, get_organization_id, verify_endpoint_access
 from utilities.cassandra_connector import get_cassandra_session
 from utilities.collection_utils import check_collection_exists, get_collection_by_id
@@ -41,8 +43,7 @@ async def get_key_statistics(
     ).collection_name
 
     # Form the keyspace and table names
-    keyspace_name = f'"{organization_name}"'
-    table_name = f'"{project_name}_{collection_name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
 
     try:
         # Get basic statistics
@@ -50,7 +51,7 @@ async def get_key_statistics(
             SELECT COUNT(*) as record_count,
                    MIN("timestamp") as first_timestamp,
                    MAX("timestamp") as last_timestamp
-            FROM {keyspace_name}.{table_name}
+            FROM {table_ref}
             WHERE "key" = %s
             ALLOW FILTERING
         """
@@ -67,7 +68,7 @@ async def get_key_statistics(
         # is rejected. Fetch days and aggregate in Python instead.
         daily_query = f"""
             SELECT "day"
-            FROM {keyspace_name}.{table_name}
+            FROM {table_ref}
             WHERE "key" = %s
             ALLOW FILTERING
         """

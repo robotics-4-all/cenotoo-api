@@ -1,3 +1,5 @@
+"""Tests for utilities.schema_utils."""
+
 import pytest
 from fastapi import HTTPException
 

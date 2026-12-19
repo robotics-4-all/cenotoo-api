@@ -1,3 +1,5 @@
+"""Endpoints for managing webhook rules on a collection."""
+
 import logging
 import uuid
 

@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments,too-many-locals
+"""Endpoint for computing statistics over collection data."""
+
 import json
 import logging
 import re
@@ -11,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from config import settings
 from core.aggregation import aggregate_data
 from core.filters import generate_filter_condition_parameterized, or_to_in
+from core.validators import cql_table, quote_cql_identifier
 from dependencies import (
     check_project_exists,
     get_organization_id,
@@ -122,18 +126,24 @@ def _distinct_statistics(
             detail=f"Attribute '{attribute}' does not exist in the collection schema.",
         )
 
-    query = f'SELECT "key", "{attribute}", "timestamp" FROM "{organization_name}"."{project_name}_{collection_name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
+    attribute_column = quote_cql_identifier(attribute, "attribute")
+    query = f'SELECT "key", {attribute_column}, "timestamp" FROM {table_ref}'
     conditions, params = _build_conditions(filters, ts_from, ts_to)
     if conditions:
         query += " WHERE " + " AND ".join(conditions)
-    query += f" LIMIT {settings.max_stats_rows} ALLOW FILTERING"
+    query += " LIMIT %s ALLOW FILTERING"
+    params.append(settings.max_stats_rows)
 
     results_list = list(session.execute(query, params))
 
     if len(results_list) >= settings.max_stats_rows:
         raise HTTPException(
             status_code=400,
-            detail=f"Result set too large (≥{settings.max_stats_rows} rows). Narrow your time range or add filters.",
+            detail=(
+                f"Result set too large (≥{settings.max_stats_rows} rows). Narrow your time range "
+                "or add filters."
+            ),
         )
 
     column_name = _column_identifier(attribute)
@@ -204,6 +214,114 @@ def _distinct_statistics(
     }
 
 
+def _parse_iso_time(value: str | None, label: str) -> datetime | None:
+    """Parse an ISO 8601 query parameter, raising 422 on bad input."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"Invalid {label} format. Use ISO 8601."
+        ) from exc
+
+
+def _row_to_dict(row: Any, schema: dict) -> dict:
+    """Convert a result row to a dict keyed by the original schema column names."""
+    row_dict = {}
+    for i, column_name in enumerate(row._fields):
+        original_name = next(
+            (col for col in schema if _column_identifier(col) == column_name),
+            column_name,
+        )
+        value = row[i]
+        if hasattr(value, "__class__") and "Decimal" in value.__class__.__name__:
+            value = float(value)
+        row_dict[original_name] = value
+    return row_dict
+
+
+def _fetch_stat_rows(
+    query: str, params: list, stat: str, schema: dict, group_by: str, attribute: str
+) -> list[dict]:
+    """Run the statistics query and return rows as dicts, capped at max_stats_rows."""
+    results = session.execute(query, params)
+    if stat == "count":
+        results_list = [
+            {group_by: getattr(row, group_by), "timestamp": row.timestamp, attribute: 1}
+            for row in results
+        ]
+    else:
+        results_list = [_row_to_dict(row, schema) for row in results]
+
+    if len(results_list) >= settings.max_stats_rows:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Result set too large (≥{settings.max_stats_rows} rows). Narrow your time "
+                "range or add filters."
+            ),
+        )
+    return results_list
+
+
+def _aggregate_statistics(
+    organization_name: str,
+    project_name: str,
+    collection_name: str,
+    attribute: str,
+    stat: str,
+    group_by: str | None,
+    filters: str | None,
+    ts_from: datetime | None,
+    ts_to: datetime | None,
+    interval: str | None,
+) -> list[dict]:
+    """Compute non-distinct statistics for one attribute, optionally bucketed by interval."""
+    schema = _get_schema(session, organization_name, project_name, collection_name)
+    table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
+
+    if attribute not in schema:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Attribute '{attribute}' does not exist in the collection schema.",
+        )
+    if group_by and group_by not in schema:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Group by field '{group_by}' does not exist in the collection schema.",
+        )
+
+    final_group_by = group_by or "key"
+    group_by_column = quote_cql_identifier(final_group_by, "group by field")
+    if stat == "count":
+        query = f"SELECT {group_by_column}, timestamp FROM {table_ref}"
+    else:
+        attribute_column = quote_cql_identifier(attribute, "attribute")
+        query = f"SELECT {group_by_column}, timestamp, {attribute_column} FROM {table_ref}"
+
+    conditions, params = _build_conditions(filters, ts_from, ts_to)
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+    query += " LIMIT %s ALLOW FILTERING"
+    params.append(settings.max_stats_rows)
+
+    try:
+        results_list = _fetch_stat_rows(query, params, stat, schema, final_group_by, attribute)
+        if not interval:
+            return results_list
+        m = _INTERVAL_RE.match(interval)
+        assert m is not None
+        return aggregate_data(
+            results_list, int(m.group(1)), m.group(2), stat, attribute, final_group_by
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Query execution failed", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Query execution failed: {str(e)}") from e
+
+
 @router.get(
     "/projects/{project_id}/collections/{collection_id}/statistics",
     tags=[TAG],
@@ -238,25 +356,8 @@ async def get_collection_statistics(
         collection_id, project_id, organization_id
     ).collection_name
 
-    keyspace_name = f'"{organization_name}"'
-    table_name = f'"{project_name}_{collection_name}"'
-
-    ts_from: datetime | None = None
-    ts_to: datetime | None = None
-    if start_time:
-        try:
-            ts_from = datetime.fromisoformat(start_time.replace("Z", "+00:00"))
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=422, detail="Invalid start_time format. Use ISO 8601."
-            ) from exc
-    if end_time:
-        try:
-            ts_to = datetime.fromisoformat(end_time.replace("Z", "+00:00"))
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=422, detail="Invalid end_time format. Use ISO 8601."
-            ) from exc
+    ts_from = _parse_iso_time(start_time, "start_time")
+    ts_to = _parse_iso_time(end_time, "end_time")
 
     if interval and not _INTERVAL_RE.match(interval):
         raise HTTPException(
@@ -264,11 +365,15 @@ async def get_collection_statistics(
             detail="interval must be in format 'every_N_<minutes|hours|days|weeks|months>'",
         )
 
-    # Handle distinct operation differently
-    if stat == "distinct":
-        if not attribute:
-            raise HTTPException(status_code=422, detail="attribute is required when stat=distinct")
+    if not attribute:
+        detail = (
+            "attribute is required when stat=distinct"
+            if stat == "distinct"
+            else "Attribute is required for non-distinct statistics"
+        )
+        raise HTTPException(status_code=422, detail=detail)
 
+    if stat == "distinct":
         try:
             return _distinct_statistics(
                 organization_name,
@@ -289,91 +394,18 @@ async def get_collection_statistics(
                 status_code=500, detail=f"Failed to retrieve distinct values: {str(e)}"
             ) from e
 
-    if not attribute:
-        raise HTTPException(
-            status_code=422, detail="Attribute is required for non-distinct statistics"
-        )
-
-    schema = _get_schema(session, organization_name, project_name, collection_name)
-
-    keyspace_name = f'"{organization_name}"'
-    table_name = f'"{project_name}_{collection_name}"'
-
-    if attribute not in schema:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Attribute '{attribute}' does not exist in the collection schema.",
-        )
-
-    if group_by and group_by not in schema:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Group by field '{group_by}' does not exist in the collection schema.",
-        )
-
-    final_group_by = group_by or "key"
-
-    if stat == "count":
-        query = f'SELECT "{final_group_by}", timestamp FROM {keyspace_name}.{table_name}'
-    else:
-        query = (
-            f'SELECT "{final_group_by}", timestamp, "{attribute}" FROM {keyspace_name}.{table_name}'
-        )
-
-    conditions, params = _build_conditions(filters, ts_from, ts_to)
-    if conditions:
-        query += " WHERE " + " AND ".join(conditions)
-
-    query += f" LIMIT {settings.max_stats_rows} ALLOW FILTERING"
-
-    try:
-        results = session.execute(query, params)
-        results_list = []
-
-        if stat == "count":
-            for row in results:
-                row_dict = {
-                    final_group_by: getattr(row, final_group_by),
-                    "timestamp": row.timestamp,
-                    attribute: 1,
-                }
-                results_list.append(row_dict)
-        else:
-            for row in results:
-                row_dict = {}
-                for i, column_name in enumerate(row._fields):
-                    original_name = next(
-                        (col for col in schema if _column_identifier(col) == column_name),
-                        column_name,
-                    )
-                    value = row[i]
-                    if hasattr(value, "__class__") and "Decimal" in value.__class__.__name__:
-                        value = float(value)
-                    row_dict[original_name] = value
-                results_list.append(row_dict)
-
-        if len(results_list) >= settings.max_stats_rows:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Result set too large (≥{settings.max_stats_rows} rows). Narrow your time range or add filters.",
-            )
-
-        if interval:
-            m = _INTERVAL_RE.match(interval)
-            assert m is not None
-            every_n_int = int(m.group(1))
-            units = m.group(2)
-            aggregated_data = aggregate_data(
-                results_list, every_n_int, units, stat, attribute, final_group_by
-            )
-        else:
-            aggregated_data = results_list
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Query execution failed", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Query execution failed: {str(e)}") from e
+    aggregated_data = _aggregate_statistics(
+        organization_name,
+        project_name,
+        collection_name,
+        attribute,
+        stat,
+        group_by,
+        filters,
+        ts_from,
+        ts_to,
+        interval,
+    )
 
     if order:
         stat_key = f"{stat}_{attribute}"

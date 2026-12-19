@@ -1,6 +1,9 @@
+"""Database helpers for webhook rules and rule evaluation."""
+
 import asyncio
 import datetime
 import logging
+import operator
 import uuid
 from typing import Any
 
@@ -48,7 +51,10 @@ def insert_rule(
 
 def get_rule_by_id(rule_id: uuid.UUID, project_id: uuid.UUID, collection_id: uuid.UUID):
     """Return the rule with the given ID, or None if not found."""
-    query = "SELECT * FROM metadata.rules WHERE project_id=%s AND collection_id=%s AND id=%s LIMIT 1 ALLOW FILTERING"
+    query = (
+        "SELECT * FROM metadata.rules WHERE project_id=%s AND collection_id=%s AND id=%s LIMIT 1 "
+        "ALLOW FILTERING"
+    )
     return session.execute(query, (project_id, collection_id, rule_id)).one()
 
 
@@ -60,7 +66,10 @@ def fetch_all_rules(project_id: uuid.UUID, collection_id: uuid.UUID):
 
 def fetch_enabled_rules(project_id: uuid.UUID, collection_id: uuid.UUID):
     """Return enabled rules for the project and collection."""
-    query = "SELECT * FROM metadata.rules WHERE project_id=%s AND collection_id=%s AND enabled=True ALLOW FILTERING"
+    query = (
+        "SELECT * FROM metadata.rules WHERE project_id=%s AND collection_id=%s AND enabled=True "
+        "ALLOW FILTERING"
+    )
     return list(session.execute(query, (project_id, collection_id)))
 
 
@@ -73,29 +82,26 @@ def update_rule_in_db(
     updates = []
     values: list[Any] = []
 
-    if data.name is not None:
-        updates.append("name=%s")
-        values.append(data.name)
-    if data.description is not None:
-        updates.append("description=%s")
-        values.append(data.description)
-    if data.threshold is not None:
-        updates.append("threshold=%s")
-        values.append(data.threshold)
-    if data.webhook_url is not None:
-        updates.append("webhook_url=%s")
-        values.append(data.webhook_url)
-    if data.cooldown_seconds is not None:
-        updates.append("cooldown_seconds=%s")
-        values.append(data.cooldown_seconds)
-    if data.enabled is not None:
-        updates.append("enabled=%s")
-        values.append(data.enabled)
+    for field in (
+        "name",
+        "description",
+        "threshold",
+        "webhook_url",
+        "cooldown_seconds",
+        "enabled",
+    ):
+        value = getattr(data, field)
+        if value is not None:
+            updates.append(f"{field}=%s")
+            values.append(value)
 
     if not updates:
         return
 
-    query = f"UPDATE metadata.rules SET {', '.join(updates)} WHERE project_id=%s AND collection_id=%s AND id=%s"
+    query = (
+        f"UPDATE metadata.rules SET {', '.join(updates)} WHERE project_id=%s AND collection_id=%s "
+        "AND id=%s"
+    )
     values.extend([project_id, collection_id, rule_id])
     session.execute(query, tuple(values))
 
@@ -110,7 +116,10 @@ def delete_rule_from_db(rule_id: uuid.UUID, project_id: uuid.UUID, collection_id
 def update_rule_last_fired(rule_id: uuid.UUID, project_id: uuid.UUID, collection_id: uuid.UUID):
     """Set last_fired_at to now for the given rule."""
     now = datetime.datetime.now(datetime.UTC)
-    query = "UPDATE metadata.rules SET last_fired_at=%s WHERE project_id=%s AND collection_id=%s AND id=%s"
+    query = (
+        "UPDATE metadata.rules SET last_fired_at=%s WHERE project_id=%s AND collection_id=%s AND "
+        "id=%s"
+    )
     session.execute(query, (now, project_id, collection_id, rule_id))
 
 
@@ -120,6 +129,16 @@ def check_rule_exists(rule_id: uuid.UUID, project_id: uuid.UUID, collection_id: 
     if not rule:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
     return rule
+
+
+_RULE_OPERATORS = {
+    "gt": operator.gt,
+    "lt": operator.lt,
+    "gte": operator.ge,
+    "lte": operator.le,
+    "eq": operator.eq,
+    "neq": operator.ne,
+}
 
 
 def evaluate_rule(record: dict, rule_row) -> bool:
@@ -132,22 +151,10 @@ def evaluate_rule(record: dict, rule_row) -> bool:
     if not isinstance(val, (int, float)):
         return False
 
-    threshold = rule_row.threshold
-    op = rule_row.operator
-
-    if op == "gt":
-        return val > threshold
-    if op == "lt":
-        return val < threshold
-    if op == "gte":
-        return val >= threshold
-    if op == "lte":
-        return val <= threshold
-    if op == "eq":
-        return val == threshold
-    if op == "neq":
-        return val != threshold
-    return False
+    compare = _RULE_OPERATORS.get(rule_row.operator)
+    if compare is None:
+        return False
+    return bool(compare(val, rule_row.threshold))
 
 
 def _within_cooldown(rule_row) -> bool:

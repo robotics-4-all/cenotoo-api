@@ -1,5 +1,7 @@
+# pylint: disable=too-many-arguments
+"""Tests for the data query endpoint."""
+
 import json
-import re
 from collections import namedtuple
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
@@ -336,7 +338,7 @@ class TestGetDataEndpoints:
         assert data["data"] == []
         assert data["total_count"] == 0
 
-    @patch("routers.get_data.generate_filter_condition")
+    @patch("routers.get_data.generate_filter_condition_parameterized")
     @patch("routers.get_data.get_collection_by_id")
     @patch("routers.get_data.get_project_by_id")
     @patch("routers.get_data.get_organization_by_id")
@@ -362,8 +364,8 @@ class TestGetDataEndpoints:
         self.mock_session.execute.side_effect = [schema_rows, data_rows]
 
         mock_gen_filter.side_effect = [
-            "key='s1'",
-            "temperature>20",
+            ('"key" = %s', ["s1"]),
+            ('"temperature" > %s', [20]),
         ]
 
         filters_param = json.dumps(
@@ -386,6 +388,10 @@ class TestGetDataEndpoints:
         data = response.json()
         assert data["total_count"] == 1
         assert mock_gen_filter.call_count == 2
+        query, params = self.mock_session.execute.call_args_list[-1].args
+        assert '"key" = %s' in query
+        assert "s1" not in query
+        assert params[:2] == ["s1", 20]
 
     @patch("routers.get_data.get_collection_by_id")
     @patch("routers.get_data.get_project_by_id")
@@ -409,8 +415,10 @@ class TestGetDataEndpoints:
         value = [{"property_name": "key", "operator": "eq", "property_value": "a' --"}]
         response = client.get(url, params={"filters": json.dumps(value)})
         assert response.status_code == 200
-        query = self.mock_session.execute.call_args_list[-1].args[0]
-        assert "\"key\" = 'a'' --' LIMIT" in query
+        query, params = self.mock_session.execute.call_args_list[-1].args
+        assert '"key" = %s' in query
+        assert "a' --" not in query
+        assert params[0] == "a' --"
 
         self.mock_session.execute.side_effect = [schema_rows]
         name = [{"property_name": "key\" > '' --", "operator": "eq", "property_value": "x"}]
@@ -612,6 +620,31 @@ class TestGetDataEndpoints:
         temps = [item["temperature"] for item in data["data"]]
         assert temps == [30.0, 20.0, 10.0]
 
+    @patch("routers.get_data.get_collection_by_id")
+    @patch("routers.get_data.get_project_by_id")
+    @patch("routers.get_data.get_organization_by_id")
+    def test_get_data_quotes_attribute_names(
+        self,
+        mock_org,
+        mock_proj,
+        mock_coll,
+        client,
+        sample_project_id,
+        sample_collection_id,
+    ):
+        """Verify attribute names with embedded quotes are escaped in the query."""
+        self._setup_name_mocks(mock_org, mock_proj, mock_coll)
+        schema_rows = self._make_schema_rows({'weird"col': "float"})
+        self.mock_session.execute.side_effect = [schema_rows, []]
+
+        response = client.get(
+            f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/get_data",
+            params={"attributes": ['weird"col']},
+        )
+        assert response.status_code == 200
+        query = self.mock_session.execute.call_args_list[-1].args[0]
+        assert '"weird""col"' in query
+
 
 Row = namedtuple("Row", ["key", "temperature"])
 
@@ -622,20 +655,22 @@ class TestGetDataLimits:
     MAX_ROWS = 5
     rows: list
     queries: list
+    query_params: list
 
     @pytest.fixture(autouse=True)
     def _fake_table(self, sample_org_id):
         """Serve rows from a fake table that honours the LIMIT of the query."""
         self.rows = []
         self.queries = []
+        self.query_params = []
 
         def execute(query, params=None):
-            if params is not None:
+            if "system_schema" in query:
                 SchemaRow = namedtuple("SchemaRow", ["column_name", "type"])
                 return [SchemaRow("key", "text"), SchemaRow("temperature", "float")]
             self.queries.append(query)
-            limit = int(re.search(r"LIMIT (\d+)", query).group(1))
-            return self.rows[:limit]
+            self.query_params.append(params)
+            return self.rows[: params[-1]]
 
         session = MagicMock()
         session.execute.side_effect = execute
@@ -689,7 +724,8 @@ class TestGetDataLimits:
         response = get(limit=2, offset=1)
         assert response.status_code == 200
         assert [r["key"] for r in response.json()["data"]] == ["s1", "s2"]
-        assert "LIMIT 3 " in self.queries[0]
+        assert "LIMIT %s" in self.queries[0]
+        assert self.query_params[0][-1] == 3
 
     def test_limit_and_offset_beyond_the_maximum_return_422(self, get):
         """Verify paging past the maximum fails instead of returning an empty page."""
@@ -718,3 +754,17 @@ class TestGetDataLimits:
     def test_order_by_without_order_returns_422(self, get):
         """Verify an incomplete order_by is reported as a client error."""
         assert get(order_by='{"field": "temperature"}').status_code == 422
+
+    def test_filters_are_passed_as_bind_parameters(self, get):
+        """Verify filter values reach Cassandra as parameters, never in the query text."""
+        self._fill(20.0)
+        response = get(
+            filters=json.dumps(
+                [{"property_name": "key", "operator": "eq", "property_value": "s'1"}]
+            )
+        )
+        assert response.status_code == 200
+        query, params = self.queries[0], self.query_params[0]
+        assert '"key" = %s' in query
+        assert "s'1" not in query
+        assert params == ["s'1", self.MAX_ROWS + 1]

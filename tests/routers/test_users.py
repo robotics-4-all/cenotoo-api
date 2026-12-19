@@ -1,3 +1,5 @@
+"""Tests for the user endpoints."""
+
 import uuid
 from unittest.mock import AsyncMock, patch
 

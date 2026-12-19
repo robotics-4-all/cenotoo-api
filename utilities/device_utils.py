@@ -1,3 +1,5 @@
+"""Database helpers for devices."""
+
 import datetime
 import json
 import logging

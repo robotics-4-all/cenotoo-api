@@ -1,3 +1,4 @@
+# pylint: disable=too-few-public-methods
 """Targeted tests for coverage gaps in core, models, and main modules."""
 
 from unittest.mock import MagicMock, patch

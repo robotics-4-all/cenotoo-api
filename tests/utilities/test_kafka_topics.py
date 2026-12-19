@@ -1,3 +1,5 @@
+"""Tests for utilities.kafka_topics."""
+
 from unittest.mock import MagicMock, patch
 
 import pytest

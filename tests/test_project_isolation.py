@@ -134,7 +134,8 @@ class TestWithPostgres:
             )
             cur.execute(
                 "INSERT INTO users (organization_id, username, password, role) "
-                "VALUES (%s,'root','x','superadmin'), (%s,'ada','x','admin'), (%s,'alice','x','member')",
+                "VALUES (%s,'root','x','superadmin'), (%s,'ada','x','admin'), "
+                "(%s,'alice','x','member')",
                 (self.org_b, self.org_a, self.org_a),
             )
         self.conn.commit()

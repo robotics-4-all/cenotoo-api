@@ -1,3 +1,4 @@
+# pylint: disable=too-few-public-methods,too-many-locals
 """Tests for core.tracing — setup_tracing with and without OTLP endpoint."""
 
 import importlib

@@ -1,8 +1,11 @@
+"""Endpoint for sending records to a collection's Kafka topic."""
+
 import asyncio
 import json
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 
@@ -64,6 +67,50 @@ def convert_simple_schema_to_jsonschema(simple_schema: dict[str, str]) -> dict:
     }
 
 
+_TYPE_CHECKS: dict[str, tuple[type | tuple[type, ...], str]] = {
+    "int": (int, "integer"),
+    "float": ((int, float), "number"),
+    "text": (str, "string"),
+    "bool": (bool, "boolean"),
+}
+
+
+def _is_valid_date(value: str) -> bool:
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
+
+
+def _is_valid_timestamp(value: str) -> bool:
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
+def _field_type_error(field_name: str, expected_type: str, value: Any) -> str | None:
+    """Return an error message if ``value`` does not match ``expected_type``."""
+    if value is None:
+        if field_name in ("key", "timestamp"):
+            return f"Field '{field_name}' cannot be null"
+        return None
+    if expected_type in _TYPE_CHECKS:
+        python_type, label = _TYPE_CHECKS[expected_type]
+        if not isinstance(value, python_type):
+            return f"Field '{field_name}' should be {label}, got {type(value).__name__}"
+        return None
+    if not isinstance(value, str):
+        return None
+    if expected_type == "date" and not _is_valid_date(value):
+        return f"Field '{field_name}' should be valid date format (YYYY-MM-DD)"
+    if expected_type == "timestamp" and not _is_valid_timestamp(value):
+        return f"Field '{field_name}' should be valid timestamp format (ISO 8601)"
+    return None
+
+
 def validate_message_against_simple_schema(
     message: dict, simple_schema: dict[str, str]
 ) -> tuple[bool, str]:
@@ -91,32 +138,9 @@ def validate_message_against_simple_schema(
     # 'key' and 'timestamp'
     for field_name, expected_type in simple_schema.items():
         if field_name in message:
-            value = message[field_name]
-            if value is None:
-                if field_name in ("key", "timestamp"):
-                    errors.append(f"Field '{field_name}' cannot be null")
-                    continue
-                continue  # Accept null (None) values for other fields
-            if expected_type == "int" and not isinstance(value, int):
-                errors.append(f"Field '{field_name}' should be integer, got {type(value).__name__}")
-            elif expected_type == "float" and not isinstance(value, (int, float)):
-                errors.append(f"Field '{field_name}' should be number, got {type(value).__name__}")
-            elif expected_type == "text" and not isinstance(value, str):
-                errors.append(f"Field '{field_name}' should be string, got {type(value).__name__}")
-            elif expected_type == "bool" and not isinstance(value, bool):
-                errors.append(f"Field '{field_name}' should be boolean, got {type(value).__name__}")
-            elif expected_type == "date" and isinstance(value, str):
-                try:
-                    datetime.strptime(value, "%Y-%m-%d")
-                except ValueError:
-                    errors.append(f"Field '{field_name}' should be valid date format (YYYY-MM-DD)")
-            elif expected_type == "timestamp" and isinstance(value, str):
-                try:
-                    datetime.fromisoformat(value.replace("Z", "+00:00"))
-                except ValueError:
-                    errors.append(
-                        f"Field '{field_name}' should be valid timestamp format (ISO 8601)"
-                    )
+            error = _field_type_error(field_name, expected_type, message[field_name])
+            if error:
+                errors.append(error)
     return len(errors) == 0, "; ".join(errors)
 
 

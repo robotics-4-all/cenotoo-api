@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments,too-many-locals
+"""Endpoint for exporting collection data as CSV or JSON."""
+
 import datetime
 import io
 import logging
@@ -7,7 +10,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 
-from core.validators import validate_cql_identifier
+from core.validators import cql_table, validate_cql_identifier
 from dependencies import (
     check_project_exists,
     get_organization_id,
@@ -56,13 +59,12 @@ def export_data(
     validate_cql_identifier(project_name, "project")
     validate_cql_identifier(collection_name, "collection")
 
-    keyspace_name = f'"{organization_name}"'
-    table_name = f'"{project_name}_{collection_name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
 
-    query = f"SELECT * FROM {keyspace_name}.{table_name} LIMIT {limit + offset} ALLOW FILTERING"
+    query = f"SELECT * FROM {table_ref} LIMIT %s ALLOW FILTERING"
 
     try:
-        results = session.execute(query)
+        results = session.execute(query, [limit + offset])
         column_names = list(results.column_names)
         all_results = []
         for row in results:

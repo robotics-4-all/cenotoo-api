@@ -1,3 +1,6 @@
+# pylint: disable=too-many-locals
+"""Business logic for Flink streaming jobs."""
+
 import json
 import logging
 import uuid
@@ -122,7 +125,8 @@ async def list_jobs_service(
 ) -> list[FlinkJobResponse]:
     """Return all Flink jobs for the project and collection."""
     rows = session.execute(
-        "SELECT * FROM metadata.flink_jobs WHERE collection_id=%s AND project_id=%s ALLOW FILTERING",
+        "SELECT * FROM metadata.flink_jobs WHERE collection_id=%s AND project_id=%s ALLOW "
+        "FILTERING",
         (collection_id, project_id),
     )
     return [_row_to_response(r) for r in rows]
@@ -227,7 +231,8 @@ def _flat_collection_schema(
     org_name: str, project_name: str, collection_name: str
 ) -> dict[str, str]:
     rows = session.execute(
-        "SELECT column_name, type FROM system_schema.columns WHERE keyspace_name=%s AND table_name=%s",
+        "SELECT column_name, type FROM system_schema.columns WHERE keyspace_name=%s AND "
+        "table_name=%s",
         (org_name, f"{project_name}_{collection_name}"),
     )
     result: dict[str, str] = {}

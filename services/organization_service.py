@@ -1,3 +1,5 @@
+"""Business logic for organizations."""
+
 import logging
 import uuid
 

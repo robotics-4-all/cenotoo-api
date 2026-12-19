@@ -3,7 +3,12 @@
 import pytest
 
 from core.exceptions import ValidationError
-from core.validators import contains_special_characters, validate_cql_identifier
+from core.validators import (
+    contains_special_characters,
+    cql_table,
+    quote_cql_identifier,
+    validate_cql_identifier,
+)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # validate_cql_identifier
@@ -148,3 +153,78 @@ class TestContainsSpecialCharacters:
             )
             is True
         )
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# quote_cql_identifier
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class TestQuoteCqlIdentifier:
+    """quote_cql_identifier double-quotes names and escapes embedded quotes."""
+
+    def test_quotes_simple_name(self):
+        """Verify a simple name is wrapped in double quotes."""
+        assert quote_cql_identifier("my_column") == '"my_column"'
+
+    def test_doubles_embedded_double_quotes(self):
+        """Verify embedded double quotes are doubled inside the quotes."""
+        assert quote_cql_identifier('a"b') == '"a""b"'
+
+    def test_allows_spaces_and_punctuation(self):
+        """Verify spaces and punctuation are kept inside the quoted identifier."""
+        assert quote_cql_identifier("temp (°C)") == '"temp (°C)"'
+
+    def test_rejects_empty_string(self):
+        """Verify an empty name raises a ValidationError."""
+        with pytest.raises(ValidationError):
+            quote_cql_identifier("")
+
+    def test_rejects_whitespace_only(self):
+        """Verify a whitespace-only name raises a ValidationError."""
+        with pytest.raises(ValidationError):
+            quote_cql_identifier("   ")
+
+    @pytest.mark.parametrize("name", ["a\x00b", "a\nb", "a\tb", "a\x1fb", "a\x7fb"])
+    def test_rejects_control_characters(self, name):
+        """Verify names containing control characters raise a ValidationError."""
+        with pytest.raises(ValidationError):
+            quote_cql_identifier(name)
+
+    def test_custom_label_in_error(self):
+        """Verify the custom label is included in the ValidationError message."""
+        with pytest.raises(ValidationError, match="column"):
+            quote_cql_identifier("", label="column")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# cql_table
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class TestCqlTable:
+    """cql_table validates and quotes a keyspace and table name."""
+
+    def test_quotes_keyspace_and_table(self):
+        """Verify both parts are quoted and joined with a dot."""
+        assert cql_table("Hivelab", "Pilot2_ARSO_v9") == '"Hivelab"."Pilot2_ARSO_v9"'
+
+    def test_rejects_invalid_keyspace(self):
+        """Verify an invalid keyspace name raises a ValidationError."""
+        with pytest.raises(ValidationError):
+            cql_table('bad"keyspace', "table")
+
+    def test_rejects_invalid_table(self):
+        """Verify an invalid table name raises a ValidationError."""
+        with pytest.raises(ValidationError):
+            cql_table("keyspace", "bad;table")
+
+    def test_rejects_empty_keyspace(self):
+        """Verify an empty keyspace name raises a ValidationError."""
+        with pytest.raises(ValidationError):
+            cql_table("", "table")
+
+    def test_rejects_empty_table(self):
+        """Verify an empty table name raises a ValidationError."""
+        with pytest.raises(ValidationError):
+            cql_table("keyspace", "")

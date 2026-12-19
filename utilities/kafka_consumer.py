@@ -1,3 +1,5 @@
+"""Kafka consumer helpers for reading collection topics."""
+
 import json
 import logging
 import uuid
@@ -31,7 +33,8 @@ def read_topic_messages(topic: str, limit: int = 100) -> list[dict]:
                 empty_polls += 1
                 continue
             if msg.error():
-                if msg.error().code() == KafkaError._PARTITION_EOF:  # pylint: disable=protected-access
+                partition_eof = KafkaError._PARTITION_EOF  # pylint: disable=protected-access
+                if msg.error().code() == partition_eof:
                     break
                 logger.warning("Kafka error reading topic %s: %s", topic, msg.error())
                 break

@@ -1,3 +1,5 @@
+"""Optional OpenTelemetry tracing setup."""
+
 from config import settings
 
 

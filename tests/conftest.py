@@ -1,3 +1,4 @@
+# pylint: disable=too-many-locals
 """
 Shared test fixtures for the Cenotoo API test suite.
 

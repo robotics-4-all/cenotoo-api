@@ -1,3 +1,5 @@
+"""Endpoint for streaming live collection data from Kafka."""
+
 import asyncio
 import json
 import logging
@@ -44,7 +46,8 @@ async def _sse_event_generator(topic: str):
                     tick = 0
                 continue
             if msg.error():
-                if msg.error().code() == KafkaError._PARTITION_EOF:  # pylint: disable=protected-access
+                partition_eof = KafkaError._PARTITION_EOF  # pylint: disable=protected-access
+                if msg.error().code() == partition_eof:
                     tick += 1
                     if tick >= _KEEPALIVE_TICKS:
                         yield ": keepalive\n\n"

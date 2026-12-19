@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments
+"""Tests for the statistics endpoint without distinct values."""
+
 import json
 from collections import namedtuple
 from datetime import datetime

@@ -1,3 +1,5 @@
+"""Business logic for projects."""
+
 import uuid
 
 from fastapi import HTTPException

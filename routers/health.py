@@ -1,3 +1,5 @@
+"""Liveness and readiness endpoints."""
+
 import logging
 from typing import Any
 

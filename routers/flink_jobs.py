@@ -1,3 +1,5 @@
+"""Endpoints for managing Flink streaming jobs on a collection."""
+
 import uuid
 
 from fastapi import APIRouter, Depends

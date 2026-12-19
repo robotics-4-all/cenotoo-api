@@ -1,3 +1,6 @@
+# pylint: disable=too-many-locals
+"""Business logic for cross-collection jobs."""
+
 import json
 import logging
 import uuid
@@ -34,7 +37,8 @@ session = get_cassandra_session()
 
 def _flat_schema(org_name: str, project_name: str, collection_name: str) -> dict[str, str]:
     rows = session.execute(
-        "SELECT column_name, type FROM system_schema.columns WHERE keyspace_name=%s AND table_name=%s",
+        "SELECT column_name, type FROM system_schema.columns WHERE keyspace_name=%s AND "
+        "table_name=%s",
         (org_name, f"{project_name}_{collection_name}"),
     )
     result: dict[str, str] = {}

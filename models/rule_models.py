@@ -1,3 +1,5 @@
+"""Request and response models for webhook rules."""
+
 import uuid
 
 from pydantic import BaseModel

@@ -1,3 +1,5 @@
+"""Endpoints for managing devices within a project."""
+
 import json
 import uuid
 

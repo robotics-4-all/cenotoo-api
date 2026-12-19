@@ -1,3 +1,5 @@
+"""Tests for core.aggregation."""
+
 from datetime import datetime, timedelta
 
 import pytest

@@ -1,3 +1,5 @@
+"""Helpers for creating and deleting Kafka topics."""
+
 import logging
 
 from confluent_kafka.admin import NewTopic

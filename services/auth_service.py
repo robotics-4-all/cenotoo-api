@@ -130,7 +130,7 @@ def _persist_revoked_token(jti: str, exp_timestamp: int | None) -> None:
         expires_at = datetime.utcfromtimestamp(exp_timestamp) if exp_timestamp else None
         session.execute(query, (jti, datetime.utcnow(), expires_at))
     except Exception:
-        logger.warning("Failed to persist revoked token %s to database", jti)
+        logger.warning("Failed to persist token revocation to database", exc_info=True)
 
 
 def _check_revoked_in_db(jti: str) -> bool:

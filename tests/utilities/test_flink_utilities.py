@@ -1,3 +1,6 @@
+# pylint: disable=too-few-public-methods
+"""Tests for utilities.flink_utilities."""
+
 import httpx
 import pytest
 import respx

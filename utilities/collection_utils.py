@@ -1,3 +1,5 @@
+"""Database helpers for collections and their Cassandra tables."""
+
 import datetime
 import logging
 import uuid
@@ -7,7 +9,7 @@ from confluent_kafka import KafkaError, KafkaException
 from confluent_kafka.admin import NewTopic
 from fastapi import HTTPException, status
 
-from core.validators import validate_cql_identifier
+from core.validators import cql_table, quote_cql_identifier, validate_cql_identifier
 from dependencies import get_organization_id
 from models.collection_models import CollectionCreateRequest, CollectionUpdateRequest
 from utilities.cassandra_connector import get_cassandra_session
@@ -99,7 +101,8 @@ async def fetch_collection_by_name(
 ):
     """Fetch a collection by its name."""
     return pg_fetchone(
-        "SELECT * FROM collection WHERE collection_name=%s AND project_id=%s AND organization_id=%s",
+        "SELECT * FROM collection WHERE collection_name=%s AND project_id=%s AND "
+        "organization_id=%s",
         (collection_name, project_id, organization_id),
     )
 
@@ -157,8 +160,7 @@ async def create_cassandra_table(
     # org, reset-admin) never went through org-create, so CREATE TABLE would 500
     # with InvalidRequest. IF NOT EXISTS makes this a safe no-op otherwise.
     await create_keyspace_in_db(organization_name)
-    keyspace_name = organization_name
-    table_name = f'"{project_name}_{data.name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{data.name}")
     # If the schema contains lists, ensure they are consistent
     if isinstance(data.collection_schema, list) and not is_list_of_same_schema(
         data.collection_schema
@@ -175,11 +177,14 @@ async def create_cassandra_table(
     if not has_key:
         flattened_schema["key"] = "TEXT"
     columns = ", ".join(
-        [f'"{col_name}" {col_type}' for col_name, col_type in flattened_schema.items()]
+        [
+            f"{quote_cql_identifier(col_name, 'column')} {col_type}"
+            for col_name, col_type in flattened_schema.items()
+        ]
     )
     primary_key = "((day, key), timestamp, id)"
     create_table_query = f"""
-    CREATE TABLE IF NOT EXISTS "{keyspace_name}".{table_name} (
+    CREATE TABLE IF NOT EXISTS {table_ref} (
         {columns},
         PRIMARY KEY {primary_key}
     ) WITH CLUSTERING ORDER BY (timestamp DESC)
@@ -204,7 +209,7 @@ async def delete_cassandra_table(
         f"{get_project_by_id(project_id, organization_id).project_name}_"
         f"{get_collection_by_id(collection_id, project_id, organization_id).collection_name}"
     )
-    query = f'DROP TABLE IF EXISTS "{keyspace_name}"."{table_name}"'
+    query = f"DROP TABLE IF EXISTS {cql_table(keyspace_name, table_name)}"
     session.execute(query)
 
 
@@ -295,6 +300,7 @@ async def alter_cassandra_table_add_columns(
 
     keyspace_name = organization_name
     table_name = f"{project_name}_{collection_name}"
+    table_ref = cql_table(keyspace_name, table_name)
 
     existing_query = (
         "SELECT column_name FROM system_schema.columns WHERE keyspace_name=%s AND table_name=%s"
@@ -314,7 +320,9 @@ async def alter_cassandra_table_add_columns(
         if col in existing_cols:
             raise HTTPException(status_code=409, detail=f"Field '{col}' already exists.")
         try:
-            session.execute(f'ALTER TABLE "{keyspace_name}"."{table_name}" ADD "{col}" {cql_type}')
+            session.execute(
+                f"ALTER TABLE {table_ref} ADD {quote_cql_identifier(col, 'column')} {cql_type}"
+            )
             added.append(col)
         except Exception as e:
             raise HTTPException(
@@ -333,6 +341,7 @@ async def alter_cassandra_table_drop_columns(
 
     keyspace_name = organization_name
     table_name = f"{project_name}_{collection_name}"
+    table_ref = cql_table(keyspace_name, table_name)
 
     existing_query = (
         "SELECT column_name FROM system_schema.columns WHERE keyspace_name=%s AND table_name=%s"
@@ -347,7 +356,7 @@ async def alter_cassandra_table_drop_columns(
         if col not in existing_cols:
             raise HTTPException(status_code=404, detail=f"Field '{col}' does not exist.")
         try:
-            session.execute(f'ALTER TABLE "{keyspace_name}"."{table_name}" DROP "{col}"')
+            session.execute(f"ALTER TABLE {table_ref} DROP {quote_cql_identifier(col, 'column')}")
             removed.append(col)
         except Exception as e:
             raise HTTPException(
@@ -363,8 +372,7 @@ async def insert_data_into_table(
     validate_cql_identifier(organization_name, "keyspace")
     validate_cql_identifier(project_name, "project")
     validate_cql_identifier(collection_name, "collection")
-    keyspace_name = organization_name
-    table_name = f'"{project_name}_{collection_name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
 
     # Loop through each record and insert it into the table
     for record in records:
@@ -389,12 +397,12 @@ async def insert_data_into_table(
         # Extract day field as date object (schema expects DATE type)
         flattened_record["day"] = flattened_record["timestamp"].date()
         # Extract the column names and values for insertion
-        column_names = ", ".join([f'"{key}"' for key in flattened_record])
+        column_names = ", ".join(quote_cql_identifier(key, "column") for key in flattened_record)
         placeholders = ", ".join(["%s" for _ in flattened_record.values()])
         values = list(flattened_record.values())
         # Insert the record into the table
         insert_query = f"""
-        INSERT INTO "{keyspace_name}".{table_name} ({column_names})
+        INSERT INTO {table_ref} ({column_names})
         VALUES ({placeholders})
         """
         try:

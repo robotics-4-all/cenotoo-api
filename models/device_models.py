@@ -1,3 +1,5 @@
+"""Request and response models for devices."""
+
 import uuid
 from typing import Any
 

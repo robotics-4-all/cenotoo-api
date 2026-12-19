@@ -1,3 +1,4 @@
+# pylint: disable=too-many-arguments
 """Tests for routers/collection_keys.py — key statistics endpoint."""
 
 from collections import namedtuple

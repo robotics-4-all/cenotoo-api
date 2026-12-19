@@ -1,3 +1,5 @@
+"""Endpoints for jobs that combine data from several collections."""
+
 import uuid
 
 from fastapi import APIRouter, Depends
