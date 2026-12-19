@@ -40,6 +40,7 @@ _UNIT_FLINK: dict[str, str] = {
 
 
 def build_sink_topic(org: str, project: str, collection: str, job: GuidedJobRequest) -> str:
+    """Build the stats sink topic name for a guided job."""
     return f"{org}.{project}.{collection}.stats.{job.window_size}{job.unit}.{job.metric}.{job.attribute}"
 
 
@@ -167,6 +168,7 @@ def _sink_ddl_custom(sink_topic: str) -> str:
 
 
 def get_source_ddl_display(fields: dict[str, str]) -> str:
+    """Return a display-only KafkaSource CREATE TABLE for the given fields."""
     col_lines = "\n".join(
         f"  `{name.replace('`', '``')}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')},"
         for name, ftype in fields.items()
@@ -206,6 +208,7 @@ def _source_ddl_named(topic: str, fields: dict[str, str], table_name: str) -> st
 
 
 def get_collection_ddl_display(table_name: str, fields: dict[str, str]) -> str:
+    """Return a display-only CREATE TABLE named table_name for the given fields."""
     col_lines = "\n".join(
         f"  `{name.replace('`', '``')}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')},"
         for name, ftype in fields.items()
@@ -226,6 +229,7 @@ def generate_cross_collection_job_statements(
     sink_topic: str,
     user_sql: str,
 ) -> list[str]:
+    """Build statements joining sources into sink_topic using user_sql."""
     stmts: list[str] = [f"ADD JAR '{_KAFKA_CONNECTOR_JAR}'"]
     for col in source_collections:
         stmts.append(_source_ddl_named(col["topic"], col["fields"], col["table_name"]))
@@ -240,6 +244,7 @@ def generate_custom_job_statements(
     sink_topic: str,
     user_sql: str,
 ) -> list[str]:
+    """Build statements for a custom job from source_topic to sink_topic."""
     return [
         f"ADD JAR '{_KAFKA_CONNECTOR_JAR}'",
         _IDLE_TIMEOUT_STMT,
@@ -267,6 +272,7 @@ def generate_guided_job_statements(
     job: GuidedJobRequest,
     sink_topic: str,
 ) -> list[str]:
+    """Build SQL statements for a guided aggregation job on one collection."""
     source_topic = f"{org}.{project}.{collection}"
     return [
         f"ADD JAR '{_KAFKA_CONNECTOR_JAR}'",
@@ -285,6 +291,7 @@ def generate_guided_job_statements(
 
 
 async def gateway_create_session() -> str:
+    """Create a Flink SQL Gateway session and return its handle."""
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.post(f"{settings.flink_sql_gateway_url}/v1/sessions")
         resp.raise_for_status()
@@ -292,6 +299,7 @@ async def gateway_create_session() -> str:
 
 
 async def gateway_submit_statement(session_handle: str, statement: str) -> str:
+    """Submit a statement and return the resulting operation handle."""
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.post(
             f"{settings.flink_sql_gateway_url}/v1/sessions/{session_handle}/statements",
@@ -304,6 +312,7 @@ async def gateway_submit_statement(session_handle: str, statement: str) -> str:
 async def gateway_get_operation_status(
     session_handle: str, operation_handle: str
 ) -> dict[str, Any]:
+    """Return the status payload for a SQL Gateway operation."""
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.get(
             f"{settings.flink_sql_gateway_url}/v1/sessions/{session_handle}"
@@ -314,6 +323,7 @@ async def gateway_get_operation_status(
 
 
 async def gateway_cancel_session(session_handle: str) -> None:
+    """Cancel a SQL Gateway session, logging a warning on failure."""
     async with httpx.AsyncClient(timeout=10.0) as client:
         try:
             await client.delete(f"{settings.flink_sql_gateway_url}/v1/sessions/{session_handle}")

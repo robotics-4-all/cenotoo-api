@@ -44,7 +44,7 @@ async def _sse_event_generator(topic: str):
                     tick = 0
                 continue
             if msg.error():
-                if msg.error().code() == KafkaError._PARTITION_EOF:
+                if msg.error().code() == KafkaError._PARTITION_EOF:  # pylint: disable=protected-access
                     tick += 1
                     if tick >= _KEEPALIVE_TICKS:
                         yield ": keepalive\n\n"
@@ -71,6 +71,7 @@ async def stream_collection_data(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ):
+    """Stream new records for the collection as server-sent events."""
     organization_id = get_organization_id(project_id)
     organization_name = get_organization_by_id(organization_id).organization_name
     project_name = get_project_by_id(project_id, organization_id).project_name

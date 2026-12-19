@@ -86,9 +86,7 @@ class TestProjectKeyEndpoints:
                 "key_type": "write",
                 "created_at": datetime.utcnow().isoformat(),
             }
-            resp = client.put(
-                f"/api/v1/projects/{sample_project_id}/keys/{key_id}/regenerate"
-            )
+            resp = client.put(f"/api/v1/projects/{sample_project_id}/keys/{key_id}/regenerate")
             assert resp.status_code == 200
             mock_svc.assert_called_once_with(sample_project_id, UUID(key_id))
 

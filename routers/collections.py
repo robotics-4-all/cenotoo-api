@@ -185,6 +185,7 @@ async def evolve_collection_schema(
     collection_id: uuid.UUID,
     data: SchemaEvolutionRequest,
 ):
+    """Add or remove fields from the collection schema."""
     if not data.add_fields and not data.remove_fields:
         raise HTTPException(
             status_code=400, detail="At least one of add_fields or remove_fields must be provided."
@@ -225,6 +226,7 @@ async def get_collection_metrics(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ):
+    """Return metrics for the collection, including its Kafka topic and record count."""
     organization_id = get_organization_id(project_id)
     organization_name = get_organization_by_id(organization_id).organization_name
     project_name = get_project_by_id(project_id, organization_id).project_name

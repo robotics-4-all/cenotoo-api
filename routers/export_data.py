@@ -32,13 +32,14 @@ session = get_cassandra_session()
 def export_data(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
-    format: str = Query("csv", description="Export format: csv or parquet"),
+    export_format: str = Query("csv", alias="format", description="Export format: csv or parquet"),
     limit: int = Query(10000, le=100000, description="Max rows to export"),
     offset: int = Query(0, description="Rows to skip"),
     organization_id: uuid.UUID = Depends(get_organization_id),
     _=Depends(verify_endpoint_access),
 ):
-    if format not in ("csv", "parquet"):
+    """Export collection records as a CSV or Parquet file download."""
+    if export_format not in ("csv", "parquet"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Format must be csv or parquet"
         )
@@ -87,12 +88,11 @@ def export_data(
 
         df = pd.DataFrame(all_results, columns=column_names if not all_results else None)
 
-        if format == "csv":
-            buf = io.StringIO()
-            df.to_csv(buf, index=False)
-            buf.seek(0)
+        if export_format == "csv":
+            csv_buf = io.StringIO()
+            df.to_csv(csv_buf, index=False)
             return StreamingResponse(
-                iter([buf.getvalue()]),
+                iter([csv_buf.getvalue()]),
                 media_type="text/csv",
                 headers={"Content-Disposition": f'attachment; filename="{collection_name}.csv"'},
             )

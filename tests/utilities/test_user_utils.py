@@ -170,4 +170,3 @@ class TestGetAllUsersInOrganization:
             result = await get_all_users_in_organization(org_id)
 
         assert result == []
-

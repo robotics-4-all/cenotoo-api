@@ -148,41 +148,51 @@ class TestGenerateFilterCondition:
 
 
 class TestGenerateFilterConditionParameterized:
+    """Tests for generate_filter_condition_parameterized."""
+
     def test_parameterized_eq_string(self):
+        """Verify the parameterized 'eq' operator generates a placeholder for strings."""
         frag, params = generate_filter_condition_parameterized("name", "eq", "Alice")
         assert frag == '"name" = %s'
         assert params == ["Alice"]
 
     def test_parameterized_eq_integer(self):
+        """Verify the parameterized 'eq' operator generates a placeholder for integers."""
         frag, params = generate_filter_condition_parameterized("age", "eq", 42)
         assert frag == '"age" = %s'
         assert params == [42]
 
     def test_parameterized_gt_float(self):
+        """Verify the parameterized 'gt' operator generates a placeholder for floats."""
         frag, params = generate_filter_condition_parameterized("temp", "gt", 22.5)
         assert frag == '"temp" > %s'
         assert params == [22.5]
 
     def test_parameterized_in_integers(self):
+        """Verify the parameterized 'in' operator generates placeholders for integers."""
         frag, params = generate_filter_condition_parameterized("id", "in", [1, 2, 3])
         assert frag == '"id" IN (%s, %s, %s)'
         assert params == [1, 2, 3]
 
     def test_parameterized_in_strings(self):
+        """Verify the parameterized 'in' operator generates placeholders for strings."""
         frag, params = generate_filter_condition_parameterized("status", "in", ["a", "b"])
         assert frag == '"status" IN (%s, %s)'
         assert params == ["a", "b"]
 
     def test_parameterized_contains(self):
+        """Verify the parameterized 'contains' operator generates a placeholder."""
         frag, params = generate_filter_condition_parameterized("tags", "contains", "iot")
         assert frag == '"tags" CONTAINS %s'
         assert params == ["iot"]
 
     def test_parameterized_unknown_operator(self):
+        """Verify an unknown parameterized operator returns an empty fragment and no params."""
         frag, params = generate_filter_condition_parameterized("x", "LIKE", "foo")
         assert frag == ""
-        assert params == []
+        assert not params
 
     def test_parameterized_invalid_column_raises(self):
+        """Verify an invalid column name raises a ValidationError."""
         with pytest.raises(ValidationError):
             generate_filter_condition_parameterized('"injected"', "eq", "val")

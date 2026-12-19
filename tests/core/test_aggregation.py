@@ -139,6 +139,7 @@ class TestAggregateData:
             aggregate_data(sample_data, 5, "minutes", "avg", "value", "nonexistent")
 
     def test_p50_aggregation(self):
+        """Verify that p50 aggregation computes correctly."""
         data = [
             {
                 "timestamp": (datetime(2024, 1, 1) + timedelta(minutes=i)).isoformat(),
@@ -153,6 +154,7 @@ class TestAggregateData:
         assert result[0]["p50_value"] is not None
 
     def test_p90_aggregation(self):
+        """Verify that p90 aggregation computes correctly."""
         data = [
             {
                 "timestamp": (datetime(2024, 1, 1) + timedelta(minutes=i)).isoformat(),
@@ -166,6 +168,7 @@ class TestAggregateData:
         assert result[0]["p90_value"] is not None
 
     def test_p95_aggregation(self):
+        """Verify that p95 aggregation computes correctly."""
         data = [
             {
                 "timestamp": (datetime(2024, 1, 1) + timedelta(minutes=i)).isoformat(),
@@ -179,6 +182,7 @@ class TestAggregateData:
         assert result[0]["p95_value"] is not None
 
     def test_p99_aggregation(self):
+        """Verify that p99 aggregation computes correctly."""
         data = [
             {
                 "timestamp": (datetime(2024, 1, 1) + timedelta(minutes=i)).isoformat(),
@@ -192,6 +196,7 @@ class TestAggregateData:
         assert result[0]["p99_value"] is not None
 
     def test_days_reference_anchors_to_midnight(self):
+        """Verify that the days reference anchors intervals to midnight."""
         data = [
             {"timestamp": datetime(2024, 1, 15, 14, 30).isoformat(), "sensor": "s1", "value": 1.0},
             {"timestamp": datetime(2024, 1, 15, 15, 30).isoformat(), "sensor": "s1", "value": 2.0},
@@ -204,6 +209,7 @@ class TestAggregateData:
         assert interval_start.second == 0
 
     def test_hours_reference_anchors_to_hour_boundary(self):
+        """Verify that the hours reference anchors intervals to the hour boundary."""
         data = [
             {"timestamp": datetime(2024, 1, 15, 14, 45).isoformat(), "sensor": "s1", "value": 1.0},
             {"timestamp": datetime(2024, 1, 15, 14, 55).isoformat(), "sensor": "s1", "value": 2.0},
@@ -215,6 +221,7 @@ class TestAggregateData:
         assert interval_start.minute == 0
 
     def test_weeks_reference_anchors_to_monday(self):
+        """Verify that the weeks reference anchors intervals to Monday."""
         data = [
             {"timestamp": datetime(2024, 1, 17, 10, 0).isoformat(), "sensor": "s1", "value": 1.0},
         ]
@@ -224,6 +231,7 @@ class TestAggregateData:
         assert interval_start.weekday() == 0
 
     def test_months_reference_anchors_to_first(self):
+        """Verify that the months reference anchors intervals to the first of the month."""
         data = [
             {"timestamp": datetime(2024, 1, 15, 10, 0).isoformat(), "sensor": "s1", "value": 1.0},
         ]

@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
@@ -38,6 +39,7 @@ async def import_data(
     collection_id: uuid.UUID,
     file: UploadFile = File(...),
 ):
+    """Import records from an uploaded file into the collection."""
     organization_id = get_organization_id(project_id)
     organization_name = get_organization_by_id(organization_id).organization_name
     project_name = get_project_by_id(project_id, organization_id).project_name
@@ -55,7 +57,7 @@ async def import_data(
     if len(content) > 50 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File too large (max 50MB)")
 
-    records = []
+    records: list[dict[str, Any]] = []
     filename = file.filename.lower() if file.filename else ""
 
     try:
@@ -64,7 +66,7 @@ async def import_data(
             reader = csv.DictReader(io.StringIO(text_content))
             for row in reader:
                 # Convert string values to appropriate types based on schema
-                typed_row = {}
+                typed_row: dict[str, Any] = {}
                 for k, v in row.items():
                     if not v and v != 0:
                         continue

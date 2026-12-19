@@ -288,6 +288,7 @@ def check_collection_exists(collection_id: uuid.UUID, project_id: uuid.UUID):
 async def alter_cassandra_table_add_columns(
     organization_name: str, project_name: str, collection_name: str, fields: dict[str, str]
 ) -> list[str]:
+    """Add new columns to a collection's Cassandra table and return them."""
     validate_cql_identifier(organization_name, "keyspace")
     validate_cql_identifier(project_name, "project")
     validate_cql_identifier(collection_name, "collection")
@@ -325,6 +326,7 @@ async def alter_cassandra_table_add_columns(
 async def alter_cassandra_table_drop_columns(
     organization_name: str, project_name: str, collection_name: str, fields: list[str]
 ) -> list[str]:
+    """Drop columns from a collection's Cassandra table and return them."""
     validate_cql_identifier(organization_name, "keyspace")
     validate_cql_identifier(project_name, "project")
     validate_cql_identifier(collection_name, "collection")

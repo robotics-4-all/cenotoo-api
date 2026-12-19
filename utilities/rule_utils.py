@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import logging
 import uuid
+from typing import Any
 
 import httpx
 from fastapi import HTTPException, status
@@ -16,6 +17,7 @@ session = get_cassandra_session()
 def insert_rule(
     project_id: uuid.UUID, collection_id: uuid.UUID, data: RuleCreateRequest
 ) -> uuid.UUID:
+    """Insert a new rule and return its ID."""
     rule_id = uuid.uuid4()
     now = datetime.datetime.now(datetime.UTC)
     query = """
@@ -45,16 +47,19 @@ def insert_rule(
 
 
 def get_rule_by_id(rule_id: uuid.UUID, project_id: uuid.UUID, collection_id: uuid.UUID):
+    """Return the rule with the given ID, or None if not found."""
     query = "SELECT * FROM metadata.rules WHERE project_id=%s AND collection_id=%s AND id=%s LIMIT 1 ALLOW FILTERING"
     return session.execute(query, (project_id, collection_id, rule_id)).one()
 
 
 def fetch_all_rules(project_id: uuid.UUID, collection_id: uuid.UUID):
+    """Return all rules for the project and collection."""
     query = "SELECT * FROM metadata.rules WHERE project_id=%s AND collection_id=%s ALLOW FILTERING"
     return list(session.execute(query, (project_id, collection_id)))
 
 
 def fetch_enabled_rules(project_id: uuid.UUID, collection_id: uuid.UUID):
+    """Return enabled rules for the project and collection."""
     query = "SELECT * FROM metadata.rules WHERE project_id=%s AND collection_id=%s AND enabled=True ALLOW FILTERING"
     return list(session.execute(query, (project_id, collection_id)))
 
@@ -62,10 +67,11 @@ def fetch_enabled_rules(project_id: uuid.UUID, collection_id: uuid.UUID):
 def update_rule_in_db(
     rule_id: uuid.UUID, project_id: uuid.UUID, collection_id: uuid.UUID, data: RuleUpdateRequest
 ):
+    """Apply the non-None fields from data to an existing rule."""
     check_rule_exists(rule_id, project_id, collection_id)
 
     updates = []
-    values = []
+    values: list[Any] = []
 
     if data.name is not None:
         updates.append("name=%s")
@@ -95,18 +101,21 @@ def update_rule_in_db(
 
 
 def delete_rule_from_db(rule_id: uuid.UUID, project_id: uuid.UUID, collection_id: uuid.UUID):
+    """Delete the given rule from the database."""
     check_rule_exists(rule_id, project_id, collection_id)
     query = "DELETE FROM metadata.rules WHERE project_id=%s AND collection_id=%s AND id=%s"
     session.execute(query, (project_id, collection_id, rule_id))
 
 
 def update_rule_last_fired(rule_id: uuid.UUID, project_id: uuid.UUID, collection_id: uuid.UUID):
+    """Set last_fired_at to now for the given rule."""
     now = datetime.datetime.now(datetime.UTC)
     query = "UPDATE metadata.rules SET last_fired_at=%s WHERE project_id=%s AND collection_id=%s AND id=%s"
     session.execute(query, (now, project_id, collection_id, rule_id))
 
 
 def check_rule_exists(rule_id: uuid.UUID, project_id: uuid.UUID, collection_id: uuid.UUID):
+    """Return the given rule, raising 404 if it does not exist."""
     rule = get_rule_by_id(rule_id, project_id, collection_id)
     if not rule:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
@@ -114,6 +123,7 @@ def check_rule_exists(rule_id: uuid.UUID, project_id: uuid.UUID, collection_id: 
 
 
 def evaluate_rule(record: dict, rule_row) -> bool:
+    """Return whether record[field] satisfies the rule threshold."""
     field = rule_row.field
     if field not in record:
         return False
@@ -153,8 +163,9 @@ def _within_cooldown(rule_row) -> bool:
 
 
 async def evaluate_and_fire_rules(
-    project_id: uuid.UUID, collection_id: uuid.UUID, organization_id: uuid.UUID, records: list[dict]
+    project_id: uuid.UUID, collection_id: uuid.UUID, records: list[dict]
 ):
+    """Evaluate enabled rules against records, firing a webhook when one matches."""
     rules = fetch_enabled_rules(project_id, collection_id)
     for rule in rules:
         if _within_cooldown(rule):

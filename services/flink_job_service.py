@@ -52,6 +52,7 @@ async def create_guided_job_service(
     collection_id: uuid.UUID,
     job: GuidedJobRequest,
 ) -> FlinkJobResponse:
+    """Create and submit a guided Flink job, returning its stored row."""
     org = get_organization_by_id(organization_id)
     project = get_project_by_id(project_id, organization_id)
     collection = get_collection_by_id(collection_id, project_id, organization_id)
@@ -119,6 +120,7 @@ async def list_jobs_service(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ) -> list[FlinkJobResponse]:
+    """Return all Flink jobs for the project and collection."""
     rows = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE collection_id=%s AND project_id=%s ALLOW FILTERING",
         (collection_id, project_id),
@@ -131,6 +133,7 @@ async def get_job_service(
     collection_id: uuid.UUID,
     job_id: uuid.UUID,
 ) -> FlinkJobResponse:
+    """Return a job by ID, syncing RUNNING status with the SQL Gateway."""
     row = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE id=%s ALLOW FILTERING", (job_id,)
     ).one()
@@ -163,6 +166,7 @@ async def stop_job_service(
     collection_id: uuid.UUID,
     job_id: uuid.UUID,
 ) -> dict:
+    """Cancel a running or pending job and mark it CANCELLED."""
     row = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE id=%s ALLOW FILTERING", (job_id,)
     ).one()
@@ -181,6 +185,7 @@ async def delete_job_service(
     collection_id: uuid.UUID,
     job_id: uuid.UUID,
 ) -> dict:
+    """Cancel the job if active, then delete its stored row."""
     row = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE id=%s ALLOW FILTERING", (job_id,)
     ).one()
@@ -200,6 +205,7 @@ async def restart_job_service(
     collection_id: uuid.UUID,
     job_id: uuid.UUID,
 ) -> FlinkJobResponse:
+    """Restart a job from its saved config, cancelling it first if active."""
     row = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE id=%s ALLOW FILTERING", (job_id,)
     ).one()
@@ -237,6 +243,7 @@ async def create_custom_job_service(
     collection_id: uuid.UUID,
     job: CustomJobRequest,
 ) -> FlinkJobResponse:
+    """Create and submit a custom-SQL Flink job, returning its stored row."""
     org = get_organization_by_id(organization_id)
     project = get_project_by_id(project_id, organization_id)
     collection = get_collection_by_id(collection_id, project_id, organization_id)
@@ -305,6 +312,7 @@ async def get_custom_schema_service(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ) -> CustomSchemaResponse:
+    """Return the source DDL and sink columns for writing a custom job."""
     org = get_organization_by_id(organization_id)
     project = get_project_by_id(project_id, organization_id)
     collection = get_collection_by_id(collection_id, project_id, organization_id)
@@ -324,6 +332,7 @@ async def get_custom_schema_service(
 
 
 async def list_project_jobs_service(project_id: uuid.UUID) -> list[FlinkJobResponse]:
+    """Return all Flink jobs in the project, across collections."""
     rows = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE project_id=%s ALLOW FILTERING", (project_id,)
     )
@@ -336,6 +345,7 @@ async def get_job_results_service(
     job_id: uuid.UUID,
     limit: int,
 ) -> FlinkJobResultsResponse:
+    """Read recent results for a job from its sink topic."""
     from utilities.kafka_consumer import read_topic_messages
 
     row = session.execute(

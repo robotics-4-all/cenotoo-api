@@ -34,7 +34,7 @@ _schema_cache: dict[tuple, tuple[dict, float]] = {}
 _SCHEMA_CACHE_TTL = 60.0
 
 
-def _get_schema(session, org_name: str, project_name: str, collection_name: str) -> dict:
+def _get_schema(cassandra_session, org_name: str, project_name: str, collection_name: str) -> dict:
     cache_key = (org_name, project_name, collection_name)
     cached = _schema_cache.get(cache_key)
     if cached and (time.monotonic() - cached[1]) < _SCHEMA_CACHE_TTL:
@@ -45,11 +45,11 @@ def _get_schema(session, org_name: str, project_name: str, collection_name: str)
     FROM system_schema.columns
     WHERE keyspace_name=%s AND table_name=%s
     """
-    rows = session.execute(schema_query, (org_name, f"{project_name}_{collection_name}"))
+    rows = cassandra_session.execute(schema_query, (org_name, f"{project_name}_{collection_name}"))
     schema = {row.column_name: row.type for row in rows}
 
     if not schema:
-        rows = session.execute(
+        rows = cassandra_session.execute(
             schema_query,
             (org_name.lower(), f"{project_name.lower()}_{collection_name.lower()}"),
         )
@@ -57,6 +57,151 @@ def _get_schema(session, org_name: str, project_name: str, collection_name: str)
 
     _schema_cache[cache_key] = (schema, time.monotonic())
     return schema
+
+
+def _column_identifier(name: str) -> str:
+    """Return the Python attribute name the Cassandra driver uses for a column."""
+    return (
+        name.replace("-", "_")
+        .replace("@", "_")
+        .replace("%", "")
+        .replace(".", "_")
+        .replace("/", "_")
+        .replace(":", "_")
+        .replace(" ", "_")
+        .replace("$", "_")
+    )
+
+
+def _build_conditions(
+    filters: str | None, ts_from: datetime | None, ts_to: datetime | None
+) -> tuple[list[str], list[Any]]:
+    """Build parameterized CQL WHERE fragments from JSON filters and a time range."""
+    conditions: list[str] = []
+    params: list[Any] = []
+    if filters:
+        for f in json.loads(filters):
+            if f["operator"] == "or":
+                f = or_to_in(f["operands"])
+            frag, fparams = generate_filter_condition_parameterized(
+                f["property_name"], f["operator"], f["property_value"]
+            )
+            if frag:
+                conditions.append(frag)
+                params.extend(fparams)
+
+    if ts_from and ts_to:
+        conditions.append('"timestamp" >= %s AND "timestamp" <= %s')
+        params.extend([ts_from, ts_to])
+    elif ts_from:
+        conditions.append('"timestamp" >= %s')
+        params.append(ts_from)
+    elif ts_to:
+        conditions.append('"timestamp" <= %s')
+        params.append(ts_to)
+    return conditions, params
+
+
+def _distinct_statistics(
+    organization_name: str,
+    project_name: str,
+    collection_name: str,
+    attribute: str,
+    filters: str | None,
+    ts_from: datetime | None,
+    ts_to: datetime | None,
+    order: str | None,
+    limit: int | None,
+    interval: str | None,
+) -> dict:
+    """Return distinct values of an attribute with per-key record counts and time bounds."""
+    schema = _get_schema(session, organization_name, project_name, collection_name)
+    if attribute not in schema:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Attribute '{attribute}' does not exist in the collection schema.",
+        )
+
+    query = f'SELECT "key", "{attribute}", "timestamp" FROM "{organization_name}"."{project_name}_{collection_name}"'
+    conditions, params = _build_conditions(filters, ts_from, ts_to)
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+    query += f" LIMIT {settings.max_stats_rows} ALLOW FILTERING"
+
+    results_list = list(session.execute(query, params))
+
+    if len(results_list) >= settings.max_stats_rows:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Result set too large (≥{settings.max_stats_rows} rows). Narrow your time range or add filters.",
+        )
+
+    column_name = _column_identifier(attribute)
+    key_data: dict[str, Any] = {}
+
+    for row in results_list:
+        value = getattr(row, column_name)
+        key = row.key
+        timestamp = row.timestamp
+
+        if hasattr(value, "__class__") and "Decimal" in value.__class__.__name__:
+            value = float(value)
+
+        value_str = str(value) if value is not None else "null"
+
+        if key not in key_data:
+            key_data[key] = {
+                "distinct_values": {},
+                "timestamps": [],
+                "min_timestamp": timestamp,
+                "max_timestamp": timestamp,
+            }
+
+        if value_str not in key_data[key]["distinct_values"]:
+            key_data[key]["distinct_values"][value_str] = {"value": value, "count": 1}
+        else:
+            key_data[key]["distinct_values"][value_str]["count"] += 1
+
+        key_data[key]["min_timestamp"] = min(key_data[key]["min_timestamp"], timestamp)
+        key_data[key]["max_timestamp"] = max(key_data[key]["max_timestamp"], timestamp)
+        key_data[key]["timestamps"].append(timestamp)
+
+    key_stats = [
+        {
+            "key": key,
+            "min_timestamp": data["min_timestamp"].isoformat(),
+            "max_timestamp": data["max_timestamp"].isoformat(),
+            "total_records": len(data["timestamps"]),
+        }
+        for key, data in key_data.items()
+    ]
+
+    if order:
+        key_stats.sort(key=lambda x: x["key"], reverse=order == "desc")
+
+    if limit is not None:
+        key_stats = key_stats[:limit]
+
+    interval_buckets = None
+    m = _INTERVAL_RE.match(interval) if interval else None
+    if m:
+        flat = [
+            {"key": r.key, "timestamp": r.timestamp, attribute: getattr(r, column_name)}
+            for r in results_list
+        ]
+        if flat:
+            interval_buckets = aggregate_data(
+                flat, int(m.group(1)), m.group(2), "distinct", attribute, "key"
+            )
+
+    return {
+        "collection_name": collection_name,
+        "stat": "distinct",
+        "attribute": attribute,
+        "total_keys": len(key_stats),
+        "key_statistics": key_stats,
+        "interval_buckets": interval_buckets,
+    }
 
 
 @router.get(
@@ -125,157 +270,18 @@ async def get_collection_statistics(
             raise HTTPException(status_code=422, detail="attribute is required when stat=distinct")
 
         try:
-            schema = _get_schema(session, organization_name, project_name, collection_name)
-            if attribute not in schema:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Attribute '{attribute}' does not exist in the collection schema.",
-                )
-            # For distinct operations, we return distinct values with min/max timestamps per key
-            # Get key, attribute, and timestamp for grouping and analysis
-
-            query = f'SELECT "key", "{attribute}", "timestamp" FROM {keyspace_name}.{table_name}'
-
-            conditions = []
-            params: list[Any] = []
-
-            if filters:
-                filters_list = json.loads(filters)
-                for f in filters_list:
-                    if f["operator"] == "or":
-                        f = or_to_in(f["operands"])
-                    frag, fparams = generate_filter_condition_parameterized(
-                        f["property_name"], f["operator"], f["property_value"]
-                    )
-                    if frag:
-                        conditions.append(frag)
-                        params.extend(fparams)
-
-            if ts_from and ts_to:
-                conditions.append('"timestamp" >= %s AND "timestamp" <= %s')
-                params.extend([ts_from, ts_to])
-            elif ts_from:
-                conditions.append('"timestamp" >= %s')
-                params.append(ts_from)
-            elif ts_to:
-                conditions.append('"timestamp" <= %s')
-                params.append(ts_to)
-
-            if conditions:
-                query += " WHERE " + " AND ".join(conditions)
-
-            query += f" LIMIT {settings.max_stats_rows}"
-
-            query += " ALLOW FILTERING"
-
-            results = session.execute(query, params)
-
-            results_list = list(results)
-
-            if len(results_list) >= settings.max_stats_rows:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Result set too large (≥{settings.max_stats_rows} rows). Narrow your time range or add filters.",
-                )
-
-            key_data: dict[str, Any] = {}
-
-            for row in results_list:
-                column_name = (
-                    attribute.replace("-", "_")
-                    .replace("@", "_")
-                    .replace("%", "")
-                    .replace(".", "_")
-                    .replace("/", "_")
-                    .replace(":", "_")
-                    .replace(" ", "_")
-                    .replace("$", "_")
-                )
-                value = getattr(row, column_name)
-                key = row.key
-                timestamp = row.timestamp
-
-                if hasattr(value, "__class__") and "Decimal" in value.__class__.__name__:
-                    value = float(value)
-
-                value_str = str(value) if value is not None else "null"
-
-                if key not in key_data:
-                    key_data[key] = {
-                        "distinct_values": {},
-                        "timestamps": [],
-                        "min_timestamp": timestamp,
-                        "max_timestamp": timestamp,
-                    }
-
-                if value_str not in key_data[key]["distinct_values"]:
-                    key_data[key]["distinct_values"][value_str] = {
-                        "value": value,
-                        "count": 1,
-                    }
-                else:
-                    key_data[key]["distinct_values"][value_str]["count"] += 1
-
-                key_data[key]["min_timestamp"] = min(key_data[key]["min_timestamp"], timestamp)
-                key_data[key]["max_timestamp"] = max(key_data[key]["max_timestamp"], timestamp)
-
-                key_data[key]["timestamps"].append(timestamp)
-
-            key_stats = []
-            for key, data in key_data.items():
-                key_stats.append(
-                    {
-                        "key": key,
-                        "min_timestamp": data["min_timestamp"].isoformat(),
-                        "max_timestamp": data["max_timestamp"].isoformat(),
-                        "total_records": len(data["timestamps"]),
-                    }
-                )
-
-            if order:
-                key_stats.sort(key=lambda x: x["key"], reverse=order == "desc")
-
-            if limit is not None:
-                key_stats = key_stats[:limit]
-
-            interval_buckets = None
-            if interval:
-                m = _INTERVAL_RE.match(interval)
-                if m:
-                    every_n_int = int(m.group(1))
-                    units = m.group(2)
-                    attr_column_name = (
-                        attribute.replace("-", "_")
-                        .replace("@", "_")
-                        .replace("%", "")
-                        .replace(".", "_")
-                        .replace("/", "_")
-                        .replace(":", "_")
-                        .replace(" ", "_")
-                        .replace("$", "_")
-                    )
-                    flat = [
-                        {
-                            "key": r.key,
-                            "timestamp": r.timestamp,
-                            attribute: getattr(r, attr_column_name),
-                        }
-                        for r in results_list
-                    ]
-                    if flat:
-                        interval_buckets = aggregate_data(
-                            flat, every_n_int, units, "distinct", attribute, "key"
-                        )
-
-            return {
-                "collection_name": collection_name,
-                "stat": "distinct",
-                "attribute": attribute,
-                "total_keys": len(key_stats),
-                "key_statistics": key_stats,
-                "interval_buckets": interval_buckets,
-            }
-
+            return _distinct_statistics(
+                organization_name,
+                project_name,
+                collection_name,
+                attribute,
+                filters,
+                ts_from,
+                ts_to,
+                order,
+                limit,
+                interval,
+            )
         except HTTPException:
             raise
         except Exception as e:
@@ -314,39 +320,11 @@ async def get_collection_statistics(
             f'SELECT "{final_group_by}", timestamp, "{attribute}" FROM {keyspace_name}.{table_name}'
         )
 
-    conditions = []
-    filter_params: list[Any] = []
-    if filters:
-        filters_list = json.loads(filters)
-        for f in filters_list:
-            if f["operator"] == "or":
-                f = or_to_in(f["operands"])
-            frag, fparams = generate_filter_condition_parameterized(
-                f["property_name"], f["operator"], f["property_value"]
-            )
-            if frag:
-                conditions.append(frag)
-                filter_params.extend(fparams)
-
-    time_params: list[Any] = []
-    if ts_from and ts_to:
-        conditions.append('"timestamp" >= %s AND "timestamp" <= %s')
-        time_params.extend([ts_from, ts_to])
-    elif ts_from:
-        conditions.append('"timestamp" >= %s')
-        time_params.append(ts_from)
-    elif ts_to:
-        conditions.append('"timestamp" <= %s')
-        time_params.append(ts_to)
-
+    conditions, params = _build_conditions(filters, ts_from, ts_to)
     if conditions:
         query += " WHERE " + " AND ".join(conditions)
 
-    query += f" LIMIT {settings.max_stats_rows}"
-
-    query += " ALLOW FILTERING"
-
-    params: list[Any] = filter_params + time_params
+    query += f" LIMIT {settings.max_stats_rows} ALLOW FILTERING"
 
     try:
         results = session.execute(query, params)
@@ -364,21 +342,10 @@ async def get_collection_statistics(
             for row in results:
                 row_dict = {}
                 for i, column_name in enumerate(row._fields):
-                    original_name = column_name
-                    for schema_col in schema:
-                        python_identifier = (
-                            schema_col.replace("-", "_")
-                            .replace("@", "_")
-                            .replace("%", "")
-                            .replace(".", "_")
-                            .replace("/", "_")
-                            .replace(":", "_")
-                            .replace(" ", "_")
-                            .replace("$", "_")
-                        )
-                        if python_identifier == column_name:
-                            original_name = schema_col
-                            break
+                    original_name = next(
+                        (col for col in schema if _column_identifier(col) == column_name),
+                        column_name,
+                    )
                     value = row[i]
                     if hasattr(value, "__class__") and "Decimal" in value.__class__.__name__:
                         value = float(value)

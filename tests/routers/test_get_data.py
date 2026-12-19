@@ -620,6 +620,8 @@ class TestGetDataLimits:
     """get_data returns the complete result or an error, never a silent part of it."""
 
     MAX_ROWS = 5
+    rows: list
+    queries: list
 
     @pytest.fixture(autouse=True)
     def _fake_table(self, sample_org_id):

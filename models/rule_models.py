@@ -4,6 +4,8 @@ from pydantic import BaseModel
 
 
 class RuleCreateRequest(BaseModel):
+    """Request body for creating a rule."""
+
     name: str
     description: str = ""
     field: str
@@ -15,6 +17,8 @@ class RuleCreateRequest(BaseModel):
 
 
 class RuleUpdateRequest(BaseModel):
+    """Request body for updating a rule."""
+
     name: str | None = None
     description: str | None = None
     threshold: float | None = None
@@ -24,6 +28,8 @@ class RuleUpdateRequest(BaseModel):
 
 
 class RuleResponse(BaseModel):
+    """Response body describing a rule."""
+
     id: uuid.UUID
     project_id: uuid.UUID
     collection_id: uuid.UUID

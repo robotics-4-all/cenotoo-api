@@ -7,6 +7,8 @@ import pytest
 
 import routers.get_data_stats as _stats_module
 
+# pylint: disable=protected-access
+
 
 class TestGetDataStatsNonDistinct:
     """Tests for the get data stats non-distinct endpoints."""

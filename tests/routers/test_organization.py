@@ -40,7 +40,7 @@ class TestOrganizationEndpoints:
             response = client.get("/api/v1/organization")
         assert response.status_code == 200
 
-    def test_update_organization(self, client, sample_org_id):
+    def test_update_organization(self, client):
         """Verify updating an organization returns 200."""
         with (
             patch(
@@ -86,9 +86,7 @@ class TestUpdateOrganizationAccess:
     @pytest.mark.parametrize(
         ("role", "expected"), [("member", 403), ("admin", 403), ("superadmin", 200)]
     )
-    def test_only_superadmin_is_allowed(
-        self, raw_client, auth_headers, test_user, sample_org_id, role, expected
-    ):
+    def test_only_superadmin_is_allowed(self, raw_client, auth_headers, test_user, role, expected):
         """Verify a login of the same organization still needs the superadmin role."""
         with (
             patch("dependencies.get_user_by_username", return_value=test_user._replace(role=role)),

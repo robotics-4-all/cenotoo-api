@@ -265,9 +265,7 @@ async def send_data_to_collection(
 
     await asyncio.to_thread(send_to_kafka, topic_name, valid_messages)
 
-    background_tasks.add_task(
-        evaluate_and_fire_rules, project_id, collection_id, organization_id, valid_messages
-    )
+    background_tasks.add_task(evaluate_and_fire_rules, project_id, collection_id, valid_messages)
 
     return {
         "message": f"Data sent to collection '{collection_name}' successfully.",

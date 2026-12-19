@@ -45,6 +45,7 @@ async def create_guided_job(
     collection_id: uuid.UUID,
     job: GuidedJobRequest,
 ):
+    """Create a guided Flink job for the collection."""
     organization_id = get_organization_id(project_id)
     return await create_guided_job_service(organization_id, project_id, collection_id, job)
 
@@ -59,6 +60,7 @@ async def list_jobs(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ):
+    """List Flink jobs for the collection."""
     items = await list_jobs_service(project_id, collection_id)
     return FlinkJobListResponse(items=items, total=len(items))
 
@@ -73,6 +75,7 @@ async def get_custom_hint(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ):
+    """Return the custom SQL schema hint for the collection."""
     organization_id = get_organization_id(project_id)
     return await get_custom_schema_service(organization_id, project_id, collection_id)
 
@@ -88,6 +91,7 @@ async def create_custom_job(
     collection_id: uuid.UUID,
     job: CustomJobRequest,
 ):
+    """Create a custom Flink job for the collection."""
     organization_id = get_organization_id(project_id)
     return await create_custom_job_service(organization_id, project_id, collection_id, job)
 
@@ -103,6 +107,7 @@ async def get_job(
     collection_id: uuid.UUID,
     job_id: uuid.UUID,
 ):
+    """Return the Flink job with the given ID."""
     return await get_job_service(project_id, collection_id, job_id)
 
 
@@ -116,6 +121,7 @@ async def stop_job(
     collection_id: uuid.UUID,
     job_id: uuid.UUID,
 ):
+    """Cancel the Flink job with the given ID."""
     return await stop_job_service(project_id, collection_id, job_id)
 
 
@@ -129,6 +135,7 @@ async def delete_job(
     collection_id: uuid.UUID,
     job_id: uuid.UUID,
 ):
+    """Delete the Flink job with the given ID."""
     return await delete_job_service(project_id, collection_id, job_id)
 
 
@@ -143,6 +150,7 @@ async def restart_job(
     collection_id: uuid.UUID,
     job_id: uuid.UUID,
 ):
+    """Restart the Flink job with the given ID."""
     organization_id = get_organization_id(project_id)
     return await restart_job_service(organization_id, project_id, collection_id, job_id)
 
@@ -159,6 +167,7 @@ async def get_job_results(
     job_id: uuid.UUID,
     limit: int = 100,
 ):
+    """Return recent results for the Flink job."""
     return await get_job_results_service(project_id, collection_id, job_id, limit)
 
 
@@ -169,5 +178,6 @@ async def get_job_results(
     dependencies=[Depends(verify_endpoint_access)],
 )
 async def list_project_jobs(project_id: uuid.UUID):
+    """List all Flink jobs in the project."""
     items = await list_project_jobs_service(project_id)
     return FlinkJobListResponse(items=items, total=len(items))

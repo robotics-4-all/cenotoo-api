@@ -128,6 +128,7 @@ async def update_user_role(
     data: UserRoleUpdateRequest,
     current_user: Any = Depends(verify_admin),
 ):
+    """Update the role of a user in the organization."""
     return await update_user_role_service(organization_id, data.username, data.role, current_user)
 
 

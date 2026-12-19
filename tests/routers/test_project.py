@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 class TestProjectEndpoints:
     """Tests for the project endpoints."""
 
-    def test_create_project(self, client, sample_org_id):
+    def test_create_project(self, client):
         """Verify creating a project returns 200."""
         with (
             patch("routers.project.create_project_service", new_callable=AsyncMock) as mock_svc,
@@ -88,7 +88,7 @@ class TestProjectEndpoints:
         assert response.status_code == 200
         assert response.json()["project_name"] == "proj1"
 
-    def test_delete_project(self, client, sample_org_id):
+    def test_delete_project(self, client):
         """Verify deleting a project returns 200."""
         project_id = uuid.uuid4()
         with (

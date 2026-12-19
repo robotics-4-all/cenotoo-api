@@ -158,6 +158,8 @@ class TestValidateMessageAgainstSimpleSchema:
 class TestSendDataEndpoint:
     """Integration tests for the POST /projects/{id}/collections/{id}/send_data endpoint."""
 
+    mock_producer: MagicMock
+
     SCHEMA = {
         "key": "text",
         "timestamp": "text",

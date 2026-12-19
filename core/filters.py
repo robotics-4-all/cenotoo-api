@@ -76,6 +76,7 @@ def generate_filter_condition(prop_name: str, operator: str, prop_value: Any) ->
 def generate_filter_condition_parameterized(
     prop_name: str, operator: str, prop_value: Any
 ) -> tuple[str, list]:
+    """Generate a parameterized CQL filter condition and its bind values."""
     if operator not in _VALID_OPERATORS:
         return "", []
 

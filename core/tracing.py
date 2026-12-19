@@ -6,6 +6,7 @@ def setup_tracing(app):
     if not settings.otlp_endpoint:
         return
 
+    # pylint: disable=import-error
     from opentelemetry import trace
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
     from opentelemetry.sdk.resources import Resource

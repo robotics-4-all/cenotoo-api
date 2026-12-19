@@ -295,7 +295,6 @@ class TestCreateCassandraTable:
 
         assert exc_info.value.status_code == 500
 
-
     @pytest.mark.asyncio
     async def test_existing_topic_is_reused(self):
         """Verify a topic left by a failed create does not block a retry."""
@@ -306,6 +305,7 @@ class TestCreateCassandraTable:
 
         with patch("utilities.collection_utils.get_kafka_admin_client", return_value=mock_admin):
             await create_kafka_topic("org", "proj", "coll")
+
 
 class TestDeleteKafkaTopic:
     """Tests for delete_kafka_topic."""
@@ -442,7 +442,6 @@ class TestKeyspaceIsQuoted:
 
     async def test_create(self, mock_cassandra_session):
         """Verify CREATE TABLE keeps capital letters."""
-        from models.collection_models import CollectionCreateRequest
         from utilities.collection_utils import create_cassandra_table
 
         data = CollectionCreateRequest(
@@ -480,7 +479,6 @@ class TestKeyspaceIsQuoted:
         from utilities.collection_utils import (
             alter_cassandra_table_add_columns,
             alter_cassandra_table_drop_columns,
-            insert_data_into_table,
         )
 
         names = (self.ORG, self.PROJECT, self.COLLECTION)

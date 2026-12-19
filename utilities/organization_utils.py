@@ -11,7 +11,6 @@ from typing import Any
 from utilities.cassandra_connector import get_cassandra_session
 from utilities.postgres_connector import pg_execute, pg_fetchall, pg_fetchone
 
-
 # Insert a new organization into the database
 
 

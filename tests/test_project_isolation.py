@@ -9,6 +9,7 @@ import os
 import uuid
 from collections import namedtuple
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import psycopg2
@@ -36,8 +37,8 @@ ALICE_AS_ADMIN = {"username": "alice", "role": "admin"}
 ADA_PASSWORD = {"username": "ada", "password": "Str0ng-password!"}
 
 
-@pytest.fixture()
-def raw_client():
+@pytest.fixture(name="raw_client")
+def fixture_raw_client():
     """A client with the real authentication dependencies."""
     from main import app
 
@@ -102,10 +103,19 @@ class TestWithPostgres:
     root is superadmin in b. In a, ada is admin and alice is member.
     """
 
+    conn: Any
+    org_a: uuid.UUID
+    org_b: uuid.UUID
+    mine: uuid.UUID
+    other: uuid.UUID
+    foreign: uuid.UUID
+
     @pytest.fixture(autouse=True)
     def _database(self, _patch_postgres):
         default_schema = Path(__file__).parents[2] / "cenotoo/postgres/init.sql"
-        schema = Path(os.environ.get("CENOTOO_INIT_SQL", default_schema)).read_text()
+        schema = Path(os.environ.get("CENOTOO_INIT_SQL", default_schema)).read_text(
+            encoding="utf-8"
+        )
         self.conn = psycopg2.connect(os.environ["CENOTOO_TEST_POSTGRES"])
         with self.conn.cursor() as cur:
             cur.execute(schema)

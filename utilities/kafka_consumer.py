@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 def read_topic_messages(topic: str, limit: int = 100) -> list[dict]:
+    """Read up to limit messages from the start of topic partition 0."""
     conf: dict = {
         "bootstrap.servers": settings.kafka_brokers,
         "group.id": f"cenotoo-api-reader-{uuid.uuid4()}",
@@ -30,7 +31,7 @@ def read_topic_messages(topic: str, limit: int = 100) -> list[dict]:
                 empty_polls += 1
                 continue
             if msg.error():
-                if msg.error().code() == KafkaError._PARTITION_EOF:
+                if msg.error().code() == KafkaError._PARTITION_EOF:  # pylint: disable=protected-access
                     break
                 logger.warning("Kafka error reading topic %s: %s", topic, msg.error())
                 break
