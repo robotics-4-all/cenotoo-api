@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel
 
+from core import cql
 from core.validators import cql_table
 from dependencies import check_project_exists, get_organization_id, verify_master_access
 from utilities.cassandra_connector import get_cassandra_session
@@ -73,9 +74,10 @@ def _delete_partitions(
     """Delete rows of each (day, key) partition, limited to the timestamp range if given."""
     time_conditions, time_params = _time_conditions(ts_from, ts_to)
     for day, key in partitions:
-        day_where_clause = " AND ".join(['"day" = %s', '"key" = %s', *time_conditions])
-        day_delete_query = f"DELETE FROM {table_ref} WHERE {day_where_clause}"
-        session.execute(day_delete_query, [day, key, *time_params])
+        session.execute(
+            cql.delete(table_ref, ['"day" = %s', '"key" = %s', *time_conditions]),
+            [day, key, *time_params],
+        )
 
 
 def _no_data(message: str, delete_request: DeleteDataRequest) -> dict[str, Any]:
@@ -104,23 +106,28 @@ def _delete_key(
         # Delete all data for this key across all days
         # We need to select both day and key for DISTINCT to work with
         # WHERE clause
-        days_query = (
-            f'SELECT DISTINCT "day", "key" FROM {table_ref} WHERE "key" = %s ALLOW FILTERING'
+        days_query = cql.select(
+            table_ref,
+            cql.columns(["day", "key"]),
+            ['"key" = %s'],
+            distinct=True,
+            allow_filtering=True,
         )
         days = [row.day for row in session.execute(days_query, [key])]
         if not days:
             return _no_data("No data found for the specified key", delete_request)
         for day in days:
-            day_delete_query = f'DELETE FROM {table_ref} WHERE "day" = %s AND "key" = %s'
-            session.execute(day_delete_query, [day, key])
+            session.execute(cql.delete(table_ref, ['"day" = %s', '"key" = %s']), [day, key])
         return None
 
     # Since Cassandra doesn't allow DISTINCT with WHERE on clustering columns,
     # we scan for this specific key and extract unique days
     time_conditions, time_params = _time_conditions(ts_from, ts_to)
-    time_where = " AND ".join(time_conditions)
-    scan_query = (
-        f'SELECT "day", "key" FROM {table_ref} WHERE "key" = %s AND {time_where} ALLOW FILTERING'
+    scan_query = cql.select(
+        table_ref,
+        cql.columns(["day", "key"]),
+        ['"key" = %s', *time_conditions],
+        allow_filtering=True,
     )
     unique_days = {row.day for row in session.execute(scan_query, [key, *time_params])}
     if not unique_days:
@@ -145,8 +152,9 @@ def _delete_time_range(
     # Since Cassandra doesn't allow DISTINCT with WHERE on clustering columns,
     # scan all data in the range and extract the unique (day, key) partitions
     time_conditions, time_params = _time_conditions(ts_from, ts_to)
-    time_where = " AND ".join(time_conditions)
-    scan_query = f'SELECT "day", "key" FROM {table_ref} WHERE {time_where} ALLOW FILTERING'
+    scan_query = cql.select(
+        table_ref, cql.columns(["day", "key"]), time_conditions, allow_filtering=True
+    )
     partitions = {(row.day, row.key) for row in session.execute(scan_query, time_params)}
     if not partitions:
         return _no_data("No data found for the specified time range", delete_request)

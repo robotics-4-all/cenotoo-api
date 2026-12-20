@@ -77,13 +77,13 @@ def validate_api_key(api_key: str, project_id: uuid.UUID):
             "SELECT key_type, project_id FROM api_keys WHERE api_key=%s AND project_id=%s",
             (hash_api_key(api_key), project_id),
         )
-        if key_data:
-            return key_data.key_type, key_data.project_id
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid API key")
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid API key") from e
+    if not key_data:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid API key")
+    return key_data.key_type, key_data.project_id
 
 
 def check_api_key(

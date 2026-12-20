@@ -9,7 +9,8 @@ from confluent_kafka import KafkaError, KafkaException
 from confluent_kafka.admin import NewTopic
 from fastapi import HTTPException, status
 
-from core.validators import cql_table, quote_cql_identifier, validate_cql_identifier
+from core import cql
+from core.validators import cql_table, validate_cql_identifier
 from dependencies import get_organization_id
 from models.collection_models import CollectionCreateRequest, CollectionUpdateRequest
 from utilities.cassandra_connector import get_cassandra_session
@@ -176,21 +177,12 @@ async def create_cassandra_table(
     has_key = any(key.lower() == "key" for key in flattened_schema)
     if not has_key:
         flattened_schema["key"] = "TEXT"
-    columns = ", ".join(
-        [
-            f"{quote_cql_identifier(col_name, 'column')} {col_type}"
-            for col_name, col_type in flattened_schema.items()
-        ]
-    )
-    primary_key = "((day, key), timestamp, id)"
-    create_table_query = f"""
-    CREATE TABLE IF NOT EXISTS {table_ref} (
-        {columns},
-        PRIMARY KEY {primary_key}
-    ) WITH CLUSTERING ORDER BY (timestamp DESC)
-    """
     try:
-        session.execute(create_table_query)
+        session.execute(
+            cql.create_table(
+                table_ref, flattened_schema, "((day, key), timestamp, id)", "timestamp DESC"
+            )
+        )
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Failed to create the Cassandra table: {str(e)}"
@@ -209,8 +201,7 @@ async def delete_cassandra_table(
         f"{get_project_by_id(project_id, organization_id).project_name}_"
         f"{get_collection_by_id(collection_id, project_id, organization_id).collection_name}"
     )
-    query = f"DROP TABLE IF EXISTS {cql_table(keyspace_name, table_name)}"
-    session.execute(query)
+    session.execute(cql.drop_table(cql_table(keyspace_name, table_name)))
 
 
 # Create a Kafka topic
@@ -320,9 +311,7 @@ async def alter_cassandra_table_add_columns(
         if col in existing_cols:
             raise HTTPException(status_code=409, detail=f"Field '{col}' already exists.")
         try:
-            session.execute(
-                f"ALTER TABLE {table_ref} ADD {quote_cql_identifier(col, 'column')} {cql_type}"
-            )
+            session.execute(cql.add_column(table_ref, col, cql_type))
             added.append(col)
         except Exception as e:
             raise HTTPException(
@@ -356,7 +345,7 @@ async def alter_cassandra_table_drop_columns(
         if col not in existing_cols:
             raise HTTPException(status_code=404, detail=f"Field '{col}' does not exist.")
         try:
-            session.execute(f"ALTER TABLE {table_ref} DROP {quote_cql_identifier(col, 'column')}")
+            session.execute(cql.drop_column(table_ref, col))
             removed.append(col)
         except Exception as e:
             raise HTTPException(
@@ -397,16 +386,10 @@ async def insert_data_into_table(
         # Extract day field as date object (schema expects DATE type)
         flattened_record["day"] = flattened_record["timestamp"].date()
         # Extract the column names and values for insertion
-        column_names = ", ".join(quote_cql_identifier(key, "column") for key in flattened_record)
-        placeholders = ", ".join(["%s" for _ in flattened_record.values()])
-        values = list(flattened_record.values())
-        # Insert the record into the table
-        insert_query = f"""
-        INSERT INTO {table_ref} ({column_names})
-        VALUES ({placeholders})
-        """
         try:
-            session.execute(insert_query, values)
+            session.execute(
+                cql.insert(table_ref, flattened_record), list(flattened_record.values())
+            )
         except Exception as e:
             raise HTTPException(
                 status_code=500,

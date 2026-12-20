@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from config import settings
+from core import cql
 from core.filters import generate_filter_condition_parameterized, or_to_in
 from core.validators import cql_table, quote_cql_identifier, validate_cql_identifier
 from dependencies import (
@@ -221,11 +222,7 @@ def get_data_from_collection(  # not async: FastAPI then runs the blocking query
     # Build query
     sort_field_is_extra = bool(attributes and order_field and order_field not in attributes)
     table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
-    query = f"SELECT {_select_clause(attributes, order_field)} FROM {table_ref}"
-
     conditions, params = _build_filter_conditions(filters)
-    if conditions:
-        query += " WHERE " + " AND ".join(conditions)
 
     max_rows = settings.max_data_rows
     too_many_rows = HTTPException(
@@ -242,7 +239,13 @@ def get_data_from_collection(  # not async: FastAPI then runs the blocking query
     else:
         # Sorting needs every matching row. One extra row shows that there are too many.
         fetch_cap = max_rows + 1
-    query += " LIMIT %s ALLOW FILTERING"
+    query = cql.select(
+        table_ref,
+        _select_clause(attributes, order_field),
+        conditions,
+        limit=True,
+        allow_filtering=True,
+    )
     params.append(fetch_cap)
 
     try:

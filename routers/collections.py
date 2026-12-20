@@ -10,6 +10,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from core import cql
 from core.validators import cql_table, validate_cql_identifier
 from dependencies import (
     check_project_exists,
@@ -248,8 +249,10 @@ async def get_collection_metrics(
     record_count = None
     record_count_limit = 100000
     try:
-        count_query = f"SELECT COUNT(*) FROM {table_ref} LIMIT %s ALLOW FILTERING"
-        row = session.execute(count_query, [record_count_limit]).one()
+        row = session.execute(
+            cql.select(table_ref, "COUNT(*)", limit=True, allow_filtering=True),
+            [record_count_limit],
+        ).one()
         if row:
             record_count = row.count
     except Exception:
@@ -261,8 +264,10 @@ async def get_collection_metrics(
         yesterday = today - datetime.timedelta(days=1)
 
         for day in (today, yesterday):
-            query = f"SELECT timestamp FROM {table_ref} WHERE day=%s LIMIT %s ALLOW FILTERING"
-            row = session.execute(query, (day, 1)).one()
+            row = session.execute(
+                cql.select(table_ref, "timestamp", ["day=%s"], limit=True, allow_filtering=True),
+                (day, 1),
+            ).one()
             if row and row.timestamp:
                 last_ingested_at = row.timestamp.isoformat()
                 break

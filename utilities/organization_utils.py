@@ -8,7 +8,8 @@ are kept using the Cassandra session.
 import uuid
 from typing import Any
 
-from core.validators import quote_cql_identifier, validate_cql_identifier
+from core import cql
+from core.validators import validate_cql_identifier
 from utilities.cassandra_connector import get_cassandra_session
 from utilities.postgres_connector import pg_execute, pg_fetchall, pg_fetchone
 
@@ -118,16 +119,7 @@ async def create_keyspace_in_db(organization_name: str):
     keyspace_name = organization_name.replace(" ", "_")
     validate_cql_identifier(keyspace_name, "keyspace")
 
-    # Quote the keyspace name to preserve case sensitivity and special
-    # characters (like underscores)
-    quoted_keyspace_name = quote_cql_identifier(keyspace_name, "keyspace")
-
-    # Create the keyspace query
-    query = (
-        f"CREATE KEYSPACE IF NOT EXISTS {quoted_keyspace_name} "
-        "WITH replication = {'class': 'SimpleStrategy', 'replication_factor': '2'}"
-    )
-    session.execute(query)
+    session.execute(cql.create_keyspace(keyspace_name, replication_factor=2))
 
 
 # Delete a keyspace from the database (Cassandra — for IoT data)
@@ -144,11 +136,7 @@ async def delete_keyspace_in_db(organization_name: str):
     keyspace_name = organization_name.replace(" ", "_")
     validate_cql_identifier(keyspace_name, "keyspace")
 
-    # Quote the keyspace name to preserve case sensitivity and special
-    # characters (like underscores)
-    quoted_keyspace_name = quote_cql_identifier(keyspace_name, "keyspace")
-    query = f"DROP KEYSPACE IF EXISTS {quoted_keyspace_name}"
-    session.execute(query)
+    session.execute(cql.drop_keyspace(keyspace_name))
 
 
 # Fetch all organizations from the database

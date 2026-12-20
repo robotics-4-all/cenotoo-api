@@ -10,6 +10,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 
+from core import cql
 from core.validators import cql_table, validate_cql_identifier
 from dependencies import (
     check_project_exists,
@@ -61,7 +62,7 @@ def export_data(
 
     table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
 
-    query = f"SELECT * FROM {table_ref} LIMIT %s ALLOW FILTERING"
+    query = cql.select(table_ref, limit=True, allow_filtering=True)
 
     try:
         results = session.execute(query, [limit + offset])

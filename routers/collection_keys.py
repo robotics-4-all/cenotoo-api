@@ -10,6 +10,7 @@ from collections import Counter
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from core import cql
 from core.validators import cql_table
 from dependencies import check_project_exists, get_organization_id, verify_endpoint_access
 from utilities.cassandra_connector import get_cassandra_session
@@ -47,16 +48,16 @@ async def get_key_statistics(
 
     try:
         # Get basic statistics
-        stats_query = f"""
-            SELECT COUNT(*) as record_count,
-                   MIN("timestamp") as first_timestamp,
-                   MAX("timestamp") as last_timestamp
-            FROM {table_ref}
-            WHERE "key" = %s
-            ALLOW FILTERING
-        """
-
-        stats_result = session.execute(stats_query, [key])
+        stats_result = session.execute(
+            cql.select(
+                table_ref,
+                'COUNT(*) AS record_count, MIN("timestamp") AS first_timestamp, '
+                'MAX("timestamp") AS last_timestamp',
+                ['"key" = %s'],
+                allow_filtering=True,
+            ),
+            [key],
+        )
         stats = stats_result.one()
 
         if stats.record_count == 0:
@@ -66,14 +67,9 @@ async def get_key_statistics(
         # partition key is composite (day, key), and Cassandra only allows
         # GROUP BY over the whole partition key, so grouping by day alone
         # is rejected. Fetch days and aggregate in Python instead.
-        daily_query = f"""
-            SELECT "day"
-            FROM {table_ref}
-            WHERE "key" = %s
-            ALLOW FILTERING
-        """
-
-        daily_results = session.execute(daily_query, [key])
+        daily_results = session.execute(
+            cql.select(table_ref, '"day"', ['"key" = %s'], allow_filtering=True), [key]
+        )
         # NOTE: the driver decodes CQL DATE to cassandra.util.Date (driver 3.29),
         # which has no strftime — but str() already yields ISO YYYY-MM-DD.
         day_counts = Counter(str(row.day) for row in daily_results if row.day)

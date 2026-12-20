@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from config import settings
+from core import cql
 from core.aggregation import aggregate_data
 from core.filters import generate_filter_condition_parameterized, or_to_in
 from core.validators import cql_table, quote_cql_identifier
@@ -128,11 +129,14 @@ def _distinct_statistics(
 
     table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
     attribute_column = quote_cql_identifier(attribute, "attribute")
-    query = f'SELECT "key", {attribute_column}, "timestamp" FROM {table_ref}'
     conditions, params = _build_conditions(filters, ts_from, ts_to)
-    if conditions:
-        query += " WHERE " + " AND ".join(conditions)
-    query += " LIMIT %s ALLOW FILTERING"
+    query = cql.select(
+        table_ref,
+        f'"key", {attribute_column}, "timestamp"',
+        conditions,
+        limit=True,
+        allow_filtering=True,
+    )
     params.append(settings.max_stats_rows)
 
     results_list = list(session.execute(query, params))
@@ -294,16 +298,12 @@ def _aggregate_statistics(
 
     final_group_by = group_by or "key"
     group_by_column = quote_cql_identifier(final_group_by, "group by field")
-    if stat == "count":
-        query = f"SELECT {group_by_column}, timestamp FROM {table_ref}"
-    else:
-        attribute_column = quote_cql_identifier(attribute, "attribute")
-        query = f"SELECT {group_by_column}, timestamp, {attribute_column} FROM {table_ref}"
+    expressions = f"{group_by_column}, timestamp"
+    if stat != "count":
+        expressions += ", " + quote_cql_identifier(attribute, "attribute")
 
     conditions, params = _build_conditions(filters, ts_from, ts_to)
-    if conditions:
-        query += " WHERE " + " AND ".join(conditions)
-    query += " LIMIT %s ALLOW FILTERING"
+    query = cql.select(table_ref, expressions, conditions, limit=True, allow_filtering=True)
     params.append(settings.max_stats_rows)
 
     try:
