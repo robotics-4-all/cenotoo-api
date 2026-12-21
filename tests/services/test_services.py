@@ -1,4 +1,4 @@
-# pylint: disable=too-few-public-methods,too-many-arguments
+# pylint: disable=too-few-public-methods,too-many-arguments,import-outside-toplevel
 """Unit tests for collection and organization service modules.
 
 Covers:

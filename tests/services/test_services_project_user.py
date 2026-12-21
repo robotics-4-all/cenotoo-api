@@ -1,4 +1,4 @@
-# pylint: disable=too-few-public-methods
+# pylint: disable=too-few-public-methods,import-outside-toplevel
 """Unit tests for project, project-key, and user service modules.
 
 Covers:

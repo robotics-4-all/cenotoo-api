@@ -1,3 +1,4 @@
+# pylint: disable=import-outside-toplevel
 """Tests for utilities.schema_utils."""
 
 import pytest

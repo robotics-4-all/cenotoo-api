@@ -1,3 +1,4 @@
+# pylint: disable=import-outside-toplevel
 """Tests for utilities.collection_utils."""
 
 import datetime

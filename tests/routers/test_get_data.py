@@ -33,8 +33,8 @@ class TestGetDataEndpoints:
         return [SchemaRow(column_name=k, type=v) for k, v in schema_dict.items()]
 
     def _make_data_rows(self, data_list, fields):
-        DataRow = namedtuple("DataRow", fields)
-        return [DataRow(**row) for row in data_list]
+        row_type = namedtuple("DataRow", fields)
+        return [row_type(**row) for row in data_list]
 
     @patch("routers.get_data.get_collection_by_id")
     @patch("routers.get_data.get_project_by_id")

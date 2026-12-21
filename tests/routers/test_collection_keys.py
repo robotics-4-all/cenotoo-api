@@ -1,4 +1,4 @@
-# pylint: disable=too-many-arguments
+# pylint: disable=too-many-arguments,import-outside-toplevel
 """Tests for routers/collection_keys.py — key statistics endpoint."""
 
 from collections import namedtuple
@@ -18,7 +18,7 @@ class TestGetKeyStatistics:
     def _url(self, project_id, collection_id, key):
         return f"/api/v1/projects/{project_id}/collections/{collection_id}/keys/{key}/stats"
 
-    def test_no_data_returns_500(
+    def test_no_data_returns_404(
         self,
         mock_org,
         mock_proj,
@@ -28,7 +28,7 @@ class TestGetKeyStatistics:
         sample_project_id,
         sample_collection_id,
     ):
-        """Verify getting stats with no data returns 500."""
+        """Verify getting stats for an unknown key returns 404."""
         mock_org.return_value = MagicMock(organization_name="org")
         mock_proj.return_value = MagicMock(project_name="proj")
         mock_coll.return_value = MagicMock(collection_name="coll")
@@ -37,7 +37,7 @@ class TestGetKeyStatistics:
         mock_session.execute.return_value = MagicMock(one=MagicMock(return_value=stats))
 
         resp = client.get(self._url(sample_project_id, sample_collection_id, "missing"))
-        assert resp.status_code == 500
+        assert resp.status_code == 404
 
     def test_db_error_returns_500(
         self,

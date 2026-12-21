@@ -1,4 +1,4 @@
-# pylint: disable=too-many-arguments
+# pylint: disable=too-many-arguments,import-outside-toplevel
 """Tests for the statistics endpoint without distinct values."""
 
 import json

@@ -1,3 +1,4 @@
+# pylint: disable=import-outside-toplevel
 """Tests for the authentication service."""
 
 from datetime import timedelta

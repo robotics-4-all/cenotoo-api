@@ -1,3 +1,4 @@
+# pylint: disable=import-outside-toplevel
 """Nobody reaches a project or organization that is not theirs.
 
 TestEveryProjectRoute needs no database. TestWithPostgres runs the real SQL and is skipped unless

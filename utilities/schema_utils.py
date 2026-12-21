@@ -1,6 +1,7 @@
 """Helpers for flattening nested schemas and data into Cassandra columns and back."""
 
 from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -135,8 +136,6 @@ def unflatten_data(flattened_data: dict, sep: str = "$") -> dict:
         # Handle special data type conversions
         if key == "day" and isinstance(value, dict) and "days_from_epoch" in value:
             # Convert Cassandra DATE format back to string
-            from datetime import date, timedelta
-
             epoch_date = date(1970, 1, 1)
             actual_date = epoch_date + timedelta(days=value["days_from_epoch"])
             result[key] = actual_date.strftime("%Y-%m-%d")

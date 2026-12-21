@@ -13,6 +13,7 @@ import jwt
 from fastapi import HTTPException, status
 
 from config import settings
+from utilities import cassandra_connector
 
 logger = logging.getLogger(__name__)
 
@@ -121,9 +122,7 @@ def is_token_revoked(jti: str) -> bool:
 
 def _persist_revoked_token(jti: str, exp_timestamp: int | None) -> None:
     try:
-        from utilities.cassandra_connector import get_cassandra_session
-
-        session = get_cassandra_session()
+        session = cassandra_connector.get_cassandra_session()
         query = (
             "INSERT INTO metadata.revoked_tokens (jti, revoked_at, expires_at) VALUES (%s, %s, %s)"
         )
@@ -135,9 +134,7 @@ def _persist_revoked_token(jti: str, exp_timestamp: int | None) -> None:
 
 def _check_revoked_in_db(jti: str) -> bool:
     try:
-        from utilities.cassandra_connector import get_cassandra_session
-
-        session = get_cassandra_session()
+        session = cassandra_connector.get_cassandra_session()
         query = "SELECT jti FROM metadata.revoked_tokens WHERE jti=%s LIMIT 1"
         result = session.execute(query, (jti,)).one()
         if result:

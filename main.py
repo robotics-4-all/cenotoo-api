@@ -16,6 +16,7 @@ from core.exceptions import AppException, app_exception_handler
 from core.middleware import RequestLoggingMiddleware
 from core.tracing import setup_tracing
 from routers.health import router as health_router
+from utilities import cassandra_connector, postgres_connector
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -31,14 +32,10 @@ async def lifespan(application: FastAPI):
             raise RuntimeError("JWT_SECRET_KEY must be changed from default in production")
         if settings.api_key_secret == "default-api-key-secret":
             raise RuntimeError("API_KEY_SECRET must be changed from default in production")
-    from utilities.postgres_connector import get_postgres_pool, shutdown_postgres
-
-    get_postgres_pool()
+    postgres_connector.get_postgres_pool()
     yield
-    from utilities.cassandra_connector import shutdown_cassandra
-
-    shutdown_cassandra()
-    shutdown_postgres()
+    cassandra_connector.shutdown_cassandra()
+    postgres_connector.shutdown_postgres()
     logger.info("Cenotoo API shutdown complete")
 
 

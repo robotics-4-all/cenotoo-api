@@ -27,6 +27,7 @@ from utilities.flink_utilities import (
     generate_guided_job_statements,
     get_source_ddl_display,
 )
+from utilities.kafka_consumer import read_topic_messages
 from utilities.organization_utils import get_organization_by_id
 from utilities.project_utils import get_project_by_id
 from utilities.schema_utils import CASSANDRA_TO_USER_TYPES
@@ -351,8 +352,6 @@ async def get_job_results_service(
     limit: int,
 ) -> FlinkJobResultsResponse:
     """Read recent results for a job from its sink topic."""
-    from utilities.kafka_consumer import read_topic_messages
-
     row = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE id=%s ALLOW FILTERING", (job_id,)
     ).one()

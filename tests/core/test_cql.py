@@ -30,7 +30,7 @@ def test_select_with_conditions_limit_and_filtering():
 
 def test_select_distinct():
     """Verify DISTINCT is placed before the column list."""
-    query = cql.select(TABLE, cql.columns(["day", "key"]), ['"key" = %s'], distinct=True)
+    query = cql.select(TABLE, "DISTINCT " + cql.columns(["day", "key"]), ['"key" = %s'])
     assert query == 'SELECT DISTINCT "day", "key" FROM "acme"."iot_sensors" WHERE "key" = %s'
 
 

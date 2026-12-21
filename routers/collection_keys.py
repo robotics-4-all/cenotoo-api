@@ -86,6 +86,8 @@ async def get_key_statistics(
             "daily_breakdown": daily_counts,
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Failed to retrieve statistics for key '{key}': {str(e)}"

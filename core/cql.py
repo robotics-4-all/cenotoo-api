@@ -20,7 +20,6 @@ def select(
     expressions: str = "*",
     conditions: Iterable[str] = (),
     *,
-    distinct: bool = False,
     limit: bool = False,
     allow_filtering: bool = False,
 ) -> str:
@@ -30,14 +29,10 @@ def select(
         table_ref: Quoted table reference from ``core.validators.cql_table``.
         expressions: Selected columns or aggregate expressions, already quoted.
         conditions: WHERE conditions that use ``%s`` for values; joined with AND.
-        distinct: Add DISTINCT.
         limit: Add ``LIMIT %s``; the caller binds the row limit.
         allow_filtering: Add ALLOW FILTERING.
     """
-    parts = ["SELECT"]
-    if distinct:
-        parts.append("DISTINCT")
-    parts += [expressions, "FROM", table_ref]
+    parts = ["SELECT", expressions, "FROM", table_ref]
     conditions = list(conditions)
     if conditions:
         parts += ["WHERE", " AND ".join(conditions)]

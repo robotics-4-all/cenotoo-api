@@ -108,9 +108,8 @@ def _delete_key(
         # WHERE clause
         days_query = cql.select(
             table_ref,
-            cql.columns(["day", "key"]),
+            "DISTINCT " + cql.columns(["day", "key"]),
             ['"key" = %s'],
-            distinct=True,
             allow_filtering=True,
         )
         days = [row.day for row in session.execute(days_query, [key])]

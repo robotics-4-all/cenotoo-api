@@ -1,4 +1,4 @@
-# pylint: disable=too-many-locals
+# pylint: disable=too-many-locals,import-outside-toplevel
 """
 Shared test fixtures for the Cenotoo API test suite.
 
@@ -24,7 +24,7 @@ from config import Settings
 # Settings override: use test defaults so we never hit real infra
 # ---------------------------------------------------------------------------
 
-_test_org_id = str(uuid.uuid4())
+_TEST_ORG_ID = str(uuid.uuid4())
 
 
 @pytest.fixture(autouse=True)
@@ -163,7 +163,7 @@ _test_user = UserRow(
     username="testuser",
     password="$2b$12$hashed_password_placeholder",
     role="superadmin",
-    organization_id=uuid.UUID(_test_org_id),
+    organization_id=uuid.UUID(_TEST_ORG_ID),
 )
 
 
@@ -212,7 +212,7 @@ def client(mock_cassandra_session, test_user):
     from main import app
     from utilities.collection_utils import check_collection_exists
 
-    org_uuid = uuid.UUID(_test_org_id)
+    org_uuid = uuid.UUID(_TEST_ORG_ID)
 
     app.dependency_overrides[get_current_user_from_jwt] = lambda: test_user
     app.dependency_overrides[get_organization_id] = lambda: org_uuid
@@ -294,7 +294,7 @@ def client(mock_cassandra_session, test_user):
 @pytest.fixture()
 def sample_org_id():
     """Return a sample organization UUID for testing."""
-    return uuid.UUID(_test_org_id)
+    return uuid.UUID(_TEST_ORG_ID)
 
 
 @pytest.fixture()

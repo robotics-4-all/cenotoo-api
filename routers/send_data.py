@@ -93,22 +93,20 @@ def _is_valid_timestamp(value: str) -> bool:
 
 def _field_type_error(field_name: str, expected_type: str, value: Any) -> str | None:
     """Return an error message if ``value`` does not match ``expected_type``."""
+    error = None
     if value is None:
         if field_name in ("key", "timestamp"):
-            return f"Field '{field_name}' cannot be null"
-        return None
-    if expected_type in _TYPE_CHECKS:
+            error = f"Field '{field_name}' cannot be null"
+    elif expected_type in _TYPE_CHECKS:
         python_type, label = _TYPE_CHECKS[expected_type]
         if not isinstance(value, python_type):
-            return f"Field '{field_name}' should be {label}, got {type(value).__name__}"
-        return None
-    if not isinstance(value, str):
-        return None
-    if expected_type == "date" and not _is_valid_date(value):
-        return f"Field '{field_name}' should be valid date format (YYYY-MM-DD)"
-    if expected_type == "timestamp" and not _is_valid_timestamp(value):
-        return f"Field '{field_name}' should be valid timestamp format (ISO 8601)"
-    return None
+            error = f"Field '{field_name}' should be {label}, got {type(value).__name__}"
+    elif isinstance(value, str):
+        if expected_type == "date" and not _is_valid_date(value):
+            error = f"Field '{field_name}' should be valid date format (YYYY-MM-DD)"
+        elif expected_type == "timestamp" and not _is_valid_timestamp(value):
+            error = f"Field '{field_name}' should be valid timestamp format (ISO 8601)"
+    return error
 
 
 def validate_message_against_simple_schema(

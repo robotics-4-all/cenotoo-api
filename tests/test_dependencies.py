@@ -1,3 +1,4 @@
+# pylint: disable=import-outside-toplevel
 """Tests for dependencies.py — covers uncovered dependency functions.
 
 Targets lines 44-50, 141-143, 164-169, 190-194, 215-219, 240-243,

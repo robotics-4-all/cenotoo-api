@@ -10,7 +10,7 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 
 from dependencies import (
     check_project_exists,
@@ -26,6 +26,7 @@ from utilities.collection_utils import (
 )
 from utilities.organization_utils import get_organization_by_id
 from utilities.project_utils import get_project_by_id
+from utilities.rule_utils import evaluate_and_fire_rules
 
 logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(check_project_exists)])
@@ -98,7 +99,11 @@ def _prepare_message(
 async def import_data(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    evaluate_rules: bool = Query(
+        True, description="Evaluate collection rules on the imported records."
+    ),
 ):
     """Import records from an uploaded file into the collection."""
     organization_id = get_organization_id(project_id)
@@ -137,15 +142,29 @@ async def import_data(
         else:
             valid_messages.append(message)
 
+    direct_write_failed = False
     if valid_messages:
         await asyncio.to_thread(send_to_kafka, topic_name, valid_messages)
-
-        await insert_data_into_table(
-            organization_name, project_name, collection_name, valid_messages
-        )
+        try:
+            await insert_data_into_table(
+                organization_name, project_name, collection_name, valid_messages
+            )
+        except HTTPException:
+            # Kafka already has the records and the writer will store them.
+            logger.warning(
+                "Direct Cassandra write failed for %s; relying on the Kafka writer",
+                topic_name,
+                exc_info=True,
+            )
+            direct_write_failed = True
+        if evaluate_rules:
+            background_tasks.add_task(
+                evaluate_and_fire_rules, project_id, collection_id, valid_messages
+            )
 
     return {
         "imported": len(valid_messages),
+        "direct_write_failed": direct_write_failed,
         "skipped": len(errors),
         "errors": errors,
         "total": len(records),
