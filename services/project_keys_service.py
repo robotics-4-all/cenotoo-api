@@ -69,9 +69,6 @@ async def fetch_project_keys_by_category_service(project_id: UUID, key_category:
     """
     project_keys = fetch_project_keys_by_category(project_id, key_category)
 
-    if not project_keys:
-        raise HTTPException(status_code=404, detail="No keys found for this project.")
-
     return [
         ProjectKeyMetadataResponse(
             id=key.id,

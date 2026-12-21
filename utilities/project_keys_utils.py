@@ -63,10 +63,10 @@ def fetch_project_keys_by_category(project_id: uuid.UUID, key_category: str):
         key_category: Category of keys to fetch ('all', 'read', 'write', 'master').
 
     Returns:
-        List of matching API key records.
+        List of matching API key records; empty when none exist.
 
     Raises:
-        HTTPException: If query fails or no keys found.
+        HTTPException: If the query fails.
     """
     try:
         if key_category == "all":
@@ -86,10 +86,6 @@ def fetch_project_keys_by_category(project_id: uuid.UUID, key_category: str):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to fetch project keys"
         ) from e
-    if not keys:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="No keys found for the specified category"
-        )
     return keys
 
 
@@ -156,10 +152,14 @@ def delete_key_by_id(key_id: uuid.UUID):
 
 
 def get_project_key_by_value(key_value: str, project_id: uuid.UUID):
-    """Retrieve a project API key by its value.
+    """Retrieve a project API key by raw value or stored fingerprint.
+
+    The dashboard key list returns the stored SHA-256 fingerprint, and it passes
+    that value back for delete/regenerate. Accept either form so both the raw key
+    and the fingerprint resolve to the same row.
 
     Args:
-        key_value: The API key string to find.
+        key_value: The API key or its stored fingerprint.
         project_id: UUID of the project.
 
     Returns:
@@ -171,8 +171,8 @@ def get_project_key_by_value(key_value: str, project_id: uuid.UUID):
     try:
         key = pg_fetchone(
             "SELECT id, api_key, key_type, project_id, created_at "
-            "FROM api_keys WHERE api_key=%s AND project_id=%s LIMIT 1",
-            (hash_api_key(key_value), project_id),
+            "FROM api_keys WHERE (api_key=%s OR api_key=%s) AND project_id=%s LIMIT 1",
+            (hash_api_key(key_value), key_value, project_id),
         )
     except Exception as e:
         logging.error("Error retrieving project key by value: %s", e)
