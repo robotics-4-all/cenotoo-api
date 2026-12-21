@@ -12,6 +12,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from dependencies import KeyPrincipal
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -253,7 +255,7 @@ class TestVerifyApiKeyAccess:
     def test_valid_key_with_roles(self, mock_validate, mock_check):
         """Test that a valid API key with specific roles is accepted."""
         pid = uuid.uuid4()
-        mock_validate.return_value = ("master", pid)
+        mock_validate.return_value = KeyPrincipal(uuid.uuid4(), "master", "legacy", [], pid)
         mock_check.return_value = True
         from dependencies import verify_api_key_access
 
@@ -267,7 +269,7 @@ class TestVerifyApiKeyAccess:
     def test_roles_default_to_all(self, mock_validate, mock_check):
         """Test that API key roles default to all roles when not specified."""
         pid = uuid.uuid4()
-        mock_validate.return_value = ("read", pid)
+        mock_validate.return_value = KeyPrincipal(uuid.uuid4(), "read", "legacy", [], pid)
         mock_check.return_value = True
         from dependencies import verify_api_key_access
 
@@ -280,7 +282,7 @@ class TestVerifyApiKeyAccess:
     def test_no_api_key_uses_empty_string(self, mock_validate, mock_check):
         """Test that missing API key uses an empty string for validation."""
         pid = uuid.uuid4()
-        mock_validate.return_value = ("read", pid)
+        mock_validate.return_value = KeyPrincipal(uuid.uuid4(), "read", "legacy", [], pid)
         mock_check.return_value = True
         from dependencies import verify_api_key_access
 

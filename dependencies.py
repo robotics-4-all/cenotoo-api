@@ -4,10 +4,12 @@ This module provides dependency functions for authentication, authorization,
 and validation of organizations, projects, and collections across the API.
 """
 
+import logging
 import re
 import uuid
+from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -17,7 +19,7 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, OAuth2P
 from config import settings
 from services.auth_service import verify_jwt_token
 from utilities.organization_utils import get_organization_by_id
-from utilities.postgres_connector import pg_fetchone
+from utilities.postgres_connector import pg_execute, pg_fetchone
 from utilities.project_keys_utils import hash_api_key
 from utilities.project_utils import get_project_by_id
 from utilities.user_utils import get_user_by_username
@@ -52,33 +54,117 @@ def get_current_user_from_jwt(token: str = Depends(oauth2_scheme)):
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No credentials provided")
 
 
-def validate_api_key(api_key: str, project_id: uuid.UUID):
-    """Validate API key against the database.
+@dataclass(frozen=True)
+class KeyPrincipal:
+    """An authorized API key as seen by the shared grant functions.
 
-    Args:
-        api_key: The API key to validate.
-        project_id: The project UUID to validate against.
+    Attributes:
+        key_id: UUID of the api_keys row.
+        key_type: read, write or master.
+        scope: 'legacy' for project-bound keys, 'scoped' for grant-based keys.
+        organization_ids: Organizations the key reaches.
+        project_id: Bound project of a legacy key, None for scoped keys.
+    """
 
-    Returns:
-        Tuple of (key_type, project_id) if valid.
+    key_id: uuid.UUID
+    key_type: str
+    scope: Literal["legacy", "scoped"]
+    organization_ids: list[uuid.UUID] = field(default_factory=list)
+    project_id: uuid.UUID | None = None
+
+
+AUTHORIZE_KEY_QUERY = (
+    "SELECT key_id, key_type, scope, organization_id FROM cenotoo_key_authorize(%s, %s)"
+)
+# org_ids is cast to text[] because psycopg2 returns UUID[] as an unparsed '{...}' string.
+RESOLVE_KEY_QUERY = (
+    "SELECT k.key_id, k.key_type, k.scope, k.org_ids::text[] AS org_ids, a.project_id "
+    "FROM cenotoo_key_principal(%s) k JOIN api_keys a ON a.id = k.key_id"
+)
+TOUCH_KEY_QUERY = (
+    "UPDATE api_keys SET last_used_at = now() WHERE id = %s "
+    "AND (last_used_at IS NULL OR last_used_at < now() - interval '60 seconds')"
+)
+
+
+def _hash_runtime_key(api_key: str | None) -> str:
+    """Hash a runtime X-API-Key; any non-blank string is accepted, no format check.
 
     Raises:
-        HTTPException: If API key is invalid.
+        HTTPException: 401 if the key is missing or blank.
     """
-    if not api_key:
+    if not api_key or not api_key.strip():
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key is required")
+    return hash_api_key(api_key)
+
+
+def _touch_key(key_id: uuid.UUID) -> None:
+    """Record key usage at most once a minute; failures never block the request."""
     try:
-        key_data = pg_fetchone(
-            "SELECT key_type, project_id FROM api_keys WHERE api_key=%s AND project_id=%s",
-            (hash_api_key(api_key), project_id),
-        )
-        if key_data:
-            return key_data.key_type, key_data.project_id
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid API key")
-    except HTTPException:
-        raise
+        pg_execute(TOUCH_KEY_QUERY, (key_id,))
+    except Exception as e:
+        logging.warning("Could not update last_used_at for key %s: %s", key_id, e)
+
+
+def validate_api_key(api_key: str | None, project_id: uuid.UUID) -> KeyPrincipal:
+    """Authorize an API key for one project via cenotoo_key_authorize.
+
+    Args:
+        api_key: The raw API key from the X-API-Key header.
+        project_id: The project UUID being accessed.
+
+    Returns:
+        KeyPrincipal of the key if it reaches the project.
+
+    Raises:
+        HTTPException: 401 if the key is missing, unknown, revoked, expired or
+            does not reach the project; 403 if the lookup fails.
+    """
+    key_hash = _hash_runtime_key(api_key)
+    try:
+        row = pg_fetchone(AUTHORIZE_KEY_QUERY, (key_hash, project_id))
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid API key") from e
+    if not row:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+    _touch_key(row.key_id)
+    return KeyPrincipal(
+        key_id=row.key_id,
+        key_type=row.key_type,
+        scope=row.scope,
+        organization_ids=[row.organization_id],
+        project_id=project_id if row.scope == "legacy" else None,
+    )
+
+
+def resolve_api_key_principal(api_key: str | None) -> KeyPrincipal:
+    """Describe an API key for project-less endpoints via cenotoo_key_principal.
+
+    Args:
+        api_key: The raw API key from the X-API-Key header.
+
+    Returns:
+        KeyPrincipal with the organizations the key reaches.
+
+    Raises:
+        HTTPException: 401 if the key is missing, unknown, revoked or expired;
+            403 if the lookup fails.
+    """
+    key_hash = _hash_runtime_key(api_key)
+    try:
+        row = pg_fetchone(RESOLVE_KEY_QUERY, (key_hash,))
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid API key") from e
+    if not row:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+    _touch_key(row.key_id)
+    return KeyPrincipal(
+        key_id=row.key_id,
+        key_type=row.key_type,
+        scope=row.scope,
+        organization_ids=[uuid.UUID(str(org_id)) for org_id in row.org_ids],
+        project_id=row.project_id,
+    )
 
 
 def check_api_key(
@@ -251,8 +337,8 @@ def verify_api_key_access(
     """
     if roles is None:
         roles = ["master", "read", "write"]
-    key_type, key_project_id = validate_api_key(api_key if api_key else "", project_id)
-    return check_api_key(key_type, key_project_id, project_id, roles)
+    principal = validate_api_key(api_key if api_key else "", project_id)
+    return check_api_key(principal.key_type, project_id, project_id, roles)
 
 
 def contains_special_characters(
