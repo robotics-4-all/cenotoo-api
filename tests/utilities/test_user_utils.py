@@ -1,3 +1,6 @@
+# pylint: disable=too-few-public-methods
+"""Tests for utilities.user_utils."""
+
 import uuid
 from collections import namedtuple
 from unittest.mock import MagicMock, patch
@@ -116,18 +119,49 @@ class TestGetAllUsersInOrganization:
     async def test_returns_list_of_users(self, _patch_postgres):
         """Verify get_all_users_in_organization returns a list of users."""
         org_id = uuid.uuid4()
-        UserListRow = namedtuple("UserListRow", ["id", "username", "role"])
+        UserListRow = namedtuple(
+            "UserListRow",
+            ["id", "username", "role", "organization_id", "organization_name", "projects"],
+        )
         rows = [
-            UserListRow(id=uuid.uuid4(), username="alice", role="admin"),
-            UserListRow(id=uuid.uuid4(), username="bob", role="member"),
+            UserListRow(
+                id=uuid.uuid4(),
+                username="alice",
+                role="admin",
+                organization_id=org_id,
+                organization_name="acme",
+                projects=[],
+            ),
+            UserListRow(
+                id=uuid.uuid4(),
+                username="bob",
+                role="member",
+                organization_id=org_id,
+                organization_name="acme",
+                projects=[org_id],
+            ),
         ]
 
-        with patch("utilities.user_utils.pg_fetchall", return_value=rows):
+        with patch("utilities.user_utils.pg_fetchall", return_value=rows) as mock_fetch:
             result = await get_all_users_in_organization(org_id)
 
+        assert "OR users.role = 'superadmin'" in mock_fetch.call_args[0][0]
+        assert mock_fetch.call_args[0][1] == (org_id,)
         assert result == [
-            {"username": "alice", "role": "admin"},
-            {"username": "bob", "role": "member"},
+            {
+                "username": "alice",
+                "role": "admin",
+                "organization_id": org_id,
+                "organization_name": "acme",
+                "projects": [],
+            },
+            {
+                "username": "bob",
+                "role": "member",
+                "organization_id": org_id,
+                "organization_name": "acme",
+                "projects": [org_id],
+            },
         ]
 
     @pytest.mark.asyncio

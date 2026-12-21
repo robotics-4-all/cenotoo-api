@@ -1,3 +1,4 @@
+# pylint: disable=too-few-public-methods
 """Tests for core.exceptions module."""
 
 from core.exceptions import (

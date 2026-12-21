@@ -1,4 +1,7 @@
+"""Helpers for flattening nested schemas and data into Cassandra columns and back."""
+
 from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -32,6 +35,26 @@ CASSANDRA_TO_USER_TYPES: dict[str, str] = {
 }
 
 
+def _flatten_sequence(key: str, values: Sequence, return_value: bool) -> Any:
+    """Return the value or Cassandra list type for a sequence of simple values."""
+    if not values:
+        return values if return_value else "list<text>"
+    first_type = type(values[0])
+    if not all(isinstance(item, first_type) for item in values):
+        raise HTTPException(
+            status_code=400,
+            detail=f"List at {key} contains mixed types.",
+        )
+    if first_type not in PYTHON_TO_CASSANDRA_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"List at {key} contains unsupported complex types: {first_type.__name__}"),
+        )
+    if return_value:
+        return values
+    return f"list<{PYTHON_TO_CASSANDRA_TYPES[first_type]}>"
+
+
 def flatten_object(
     obj: dict, parent_key: str = "", sep: str = "$", return_value: bool = False
 ) -> dict:
@@ -40,7 +63,6 @@ def flatten_object(
     Also, check that all keys contain only valid characters (letters, numbers, underscores).
     """
     items: list[tuple[str, Any]] = []
-    simple_types = (int, float, str, bool)  # Define the simple types
 
     for k, v in obj.items():
         # Check if key contains dollar sign (reserved for flattening)
@@ -58,34 +80,7 @@ def flatten_object(
             # If value is a dictionary, recursively flatten it
             items.extend(flatten_object(dict(v), new_key, sep=sep).items())
         elif isinstance(v, Sequence) and not isinstance(v, str):
-            # If value is a list or sequence, check if all elements are of the same simple type
-            if len(v) > 0:
-                first_type = type(v[0])
-                if all(isinstance(item, first_type) for item in v):
-                    if first_type in simple_types:
-                        # Map the Python list type to Cassandra list type
-                        cassandra_type = PYTHON_TO_CASSANDRA_TYPES[first_type]
-                        if return_value:
-                            items.append((new_key, v))
-                        else:
-                            items.append((new_key, f"list<{cassandra_type}>"))
-                    else:
-                        raise HTTPException(
-                            status_code=400,
-                            detail=(
-                                f"List at {new_key} contains unsupported complex types: "
-                                f"{first_type.__name__}"
-                            ),
-                        )
-                else:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"List at {new_key} contains mixed types.",
-                    )
-            elif return_value:
-                items.append((new_key, v))
-            else:
-                items.append((new_key, "list<text>"))
+            items.append((new_key, _flatten_sequence(new_key, v, return_value)))
         elif return_value:
             items.append((new_key, v))
         elif isinstance(v, str) and v.lower() in STRING_TO_CASSANDRA_TYPES:
@@ -141,8 +136,6 @@ def unflatten_data(flattened_data: dict, sep: str = "$") -> dict:
         # Handle special data type conversions
         if key == "day" and isinstance(value, dict) and "days_from_epoch" in value:
             # Convert Cassandra DATE format back to string
-            from datetime import date, timedelta
-
             epoch_date = date(1970, 1, 1)
             actual_date = epoch_date + timedelta(days=value["days_from_epoch"])
             result[key] = actual_date.strftime("%Y-%m-%d")

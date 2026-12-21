@@ -1,3 +1,6 @@
+# pylint: disable=too-many-locals
+"""Business logic for cross-collection jobs."""
+
 import json
 import logging
 import uuid
@@ -23,6 +26,7 @@ from utilities.flink_utilities import (
     generate_cross_collection_job_statements,
     get_collection_ddl_display,
 )
+from utilities.kafka_consumer import read_topic_messages
 from utilities.organization_utils import get_organization_by_id
 from utilities.project_utils import get_project_by_id
 from utilities.schema_utils import CASSANDRA_TO_USER_TYPES
@@ -34,7 +38,8 @@ session = get_cassandra_session()
 
 def _flat_schema(org_name: str, project_name: str, collection_name: str) -> dict[str, str]:
     rows = session.execute(
-        "SELECT column_name, type FROM system_schema.columns WHERE keyspace_name=%s AND table_name=%s",
+        "SELECT column_name, type FROM system_schema.columns WHERE keyspace_name=%s AND "
+        "table_name=%s",
         (org_name, f"{project_name}_{collection_name}"),
     )
     result: dict[str, str] = {}
@@ -62,6 +67,7 @@ async def get_cross_collection_schema_service(
     organization_id: uuid.UUID,
     project_id: uuid.UUID,
 ) -> CrossCollectionSchemaResponse:
+    """Return source DDL for every collection and the shared sink columns."""
     org = get_organization_by_id(organization_id)
     project = get_project_by_id(project_id, organization_id)
     org_name = org.organization_name
@@ -97,6 +103,7 @@ async def create_cross_collection_job_service(
     project_id: uuid.UUID,
     job: CrossCollectionJobRequest,
 ) -> CrossCollectionJobResponse:
+    """Create and submit a cross-collection Flink job, returning its stored row."""
     org = get_organization_by_id(organization_id)
     project = get_project_by_id(project_id, organization_id)
     org_name = org.organization_name
@@ -177,6 +184,7 @@ async def create_cross_collection_job_service(
 async def list_cross_collection_jobs_service(
     project_id: uuid.UUID,
 ) -> list[CrossCollectionJobResponse]:
+    """Return all cross-collection jobs in the project."""
     rows = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE project_id=%s AND job_type=%s ALLOW FILTERING",
         (project_id, "cross"),
@@ -188,6 +196,7 @@ async def get_cross_collection_job_service(
     project_id: uuid.UUID,
     job_id: uuid.UUID,
 ) -> CrossCollectionJobResponse:
+    """Return a cross-collection job, syncing RUNNING status with the gateway."""
     row = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE id=%s ALLOW FILTERING", (job_id,)
     ).one()
@@ -219,6 +228,7 @@ async def stop_cross_collection_job_service(
     project_id: uuid.UUID,
     job_id: uuid.UUID,
 ) -> dict:
+    """Cancel a running or pending cross-collection job and mark it CANCELLED."""
     row = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE id=%s ALLOW FILTERING", (job_id,)
     ).one()
@@ -236,6 +246,7 @@ async def delete_cross_collection_job_service(
     project_id: uuid.UUID,
     job_id: uuid.UUID,
 ) -> dict:
+    """Cancel the job if active, then delete its stored row."""
     row = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE id=%s ALLOW FILTERING", (job_id,)
     ).one()
@@ -254,6 +265,7 @@ async def restart_cross_collection_job_service(
     project_id: uuid.UUID,
     job_id: uuid.UUID,
 ) -> CrossCollectionJobResponse:
+    """Restart a cross-collection job from its saved config, cancelling it if active."""
     row = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE id=%s ALLOW FILTERING", (job_id,)
     ).one()
@@ -277,8 +289,7 @@ async def get_cross_collection_job_results_service(
     job_id: uuid.UUID,
     limit: int,
 ) -> FlinkJobResultsResponse:
-    from utilities.kafka_consumer import read_topic_messages
-
+    """Read recent results for a cross-collection job from its sink topic."""
     row = session.execute(
         "SELECT * FROM metadata.flink_jobs WHERE id=%s ALLOW FILTERING", (job_id,)
     ).one()

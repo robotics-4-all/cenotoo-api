@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments,too-many-locals
+"""Aggregation of time-series records into statistics and interval buckets."""
+
 from datetime import timedelta
 
 import numpy as np
@@ -61,7 +64,8 @@ def aggregate_data(data, interval_value, interval_unit, stat, attribute, group_b
         return []
     df["timestamp"] = pd.to_datetime(df["timestamp"])
 
-    if attribute in df.columns:
+    # distinct counts raw values; coercing text to numbers would turn it into NaN
+    if attribute in df.columns and stat != "distinct":
         df[attribute] = pd.to_numeric(df[attribute], errors="coerce")
 
     if group_by not in df.columns:
@@ -92,8 +96,13 @@ def aggregate_data(data, interval_value, interval_unit, stat, attribute, group_b
         raise KeyError("The 'interval_start' column could not be created.")
 
     if stat == "distinct":
-        grouped = df.groupby([group_by, "interval_start"])[attribute].nunique().reset_index()
-        grouped.rename(columns={attribute: f"distinct_{attribute}"}, inplace=True)
+        # Rename before reset_index: attribute may equal group_by (e.g. "key")
+        grouped = (
+            df.groupby([group_by, "interval_start"])[attribute]
+            .nunique()
+            .rename(f"distinct_{attribute}")
+            .reset_index()
+        )
         return grouped.to_dict(orient="records")
 
     if stat in _PERCENTILE_STATS:

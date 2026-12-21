@@ -1,12 +1,16 @@
+"""Database helpers for collections and their Cassandra tables."""
+
 import datetime
 import logging
 import uuid
 from typing import Any
 
+from confluent_kafka import KafkaError, KafkaException
 from confluent_kafka.admin import NewTopic
 from fastapi import HTTPException, status
 
-from core.validators import validate_cql_identifier
+from core import cql
+from core.validators import cql_table, validate_cql_identifier
 from dependencies import get_organization_id
 from models.collection_models import CollectionCreateRequest, CollectionUpdateRequest
 from utilities.cassandra_connector import get_cassandra_session
@@ -98,7 +102,8 @@ async def fetch_collection_by_name(
 ):
     """Fetch a collection by its name."""
     return pg_fetchone(
-        "SELECT * FROM collection WHERE collection_name=%s AND project_id=%s AND organization_id=%s",
+        "SELECT * FROM collection WHERE collection_name=%s AND project_id=%s AND "
+        "organization_id=%s",
         (collection_name, project_id, organization_id),
     )
 
@@ -156,8 +161,7 @@ async def create_cassandra_table(
     # org, reset-admin) never went through org-create, so CREATE TABLE would 500
     # with InvalidRequest. IF NOT EXISTS makes this a safe no-op otherwise.
     await create_keyspace_in_db(organization_name)
-    keyspace_name = organization_name
-    table_name = f'"{project_name}_{data.name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{data.name}")
     # If the schema contains lists, ensure they are consistent
     if isinstance(data.collection_schema, list) and not is_list_of_same_schema(
         data.collection_schema
@@ -173,18 +177,12 @@ async def create_cassandra_table(
     has_key = any(key.lower() == "key" for key in flattened_schema)
     if not has_key:
         flattened_schema["key"] = "TEXT"
-    columns = ", ".join(
-        [f'"{col_name}" {col_type}' for col_name, col_type in flattened_schema.items()]
-    )
-    primary_key = "((day, key), timestamp, id)"
-    create_table_query = f"""
-    CREATE TABLE IF NOT EXISTS {keyspace_name}.{table_name} (
-        {columns},
-        PRIMARY KEY {primary_key}
-    ) WITH CLUSTERING ORDER BY (timestamp DESC)
-    """
     try:
-        session.execute(create_table_query)
+        session.execute(
+            cql.create_table(
+                table_ref, flattened_schema, "((day, key), timestamp, id)", "timestamp DESC"
+            )
+        )
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Failed to create the Cassandra table: {str(e)}"
@@ -203,8 +201,7 @@ async def delete_cassandra_table(
         f"{get_project_by_id(project_id, organization_id).project_name}_"
         f"{get_collection_by_id(collection_id, project_id, organization_id).collection_name}"
     )
-    query = f"DROP TABLE IF EXISTS {keyspace_name}.{table_name}"
-    session.execute(query)
+    session.execute(cql.drop_table(cql_table(keyspace_name, table_name)))
 
 
 # Create a Kafka topic
@@ -221,6 +218,13 @@ async def create_kafka_topic(organization_name: str, project_name: str, collecti
         try:
             f.result()  # The result itself is None
             print(f"Topic {topic} created successfully")
+        except KafkaException as e:
+            # A failed create can leave the topic behind; reuse it like CREATE TABLE IF NOT EXISTS
+            if e.args[0].code() == KafkaError.TOPIC_ALREADY_EXISTS:
+                continue
+            raise HTTPException(
+                status_code=500, detail=f"Failed to create Kafka topic {topic}: {str(e)}"
+            ) from e
         except Exception as e:
             print(f"Failed to create topic {topic}: {e}")
             raise HTTPException(
@@ -255,9 +259,23 @@ async def delete_kafka_topic(organization_name: str, project_name: str, collecti
         ) from e
 
 
+def table_name_is_taken(organization_id: uuid.UUID, table_name: str) -> bool:
+    """Check if a collection already uses this Cassandra table.
+
+    Project "a_b" with collection "c" and project "a" with collection "b_c" both map to "a_b_c".
+    """
+    return bool(
+        pg_fetchone(
+            "SELECT c.id FROM collection c JOIN project p ON p.id = c.project_id "
+            "WHERE c.organization_id=%s AND p.project_name || '_' || c.collection_name = %s",
+            (organization_id, table_name),
+        )
+    )
+
+
 def check_collection_exists(collection_id: uuid.UUID, project_id: uuid.UUID):
     """Check if a collection exists and return it."""
-    collection = get_collection_by_id(collection_id, project_id, get_organization_id())
+    collection = get_collection_by_id(collection_id, project_id, get_organization_id(project_id))
     if not collection:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
     return collection
@@ -266,12 +284,14 @@ def check_collection_exists(collection_id: uuid.UUID, project_id: uuid.UUID):
 async def alter_cassandra_table_add_columns(
     organization_name: str, project_name: str, collection_name: str, fields: dict[str, str]
 ) -> list[str]:
+    """Add new columns to a collection's Cassandra table and return them."""
     validate_cql_identifier(organization_name, "keyspace")
     validate_cql_identifier(project_name, "project")
     validate_cql_identifier(collection_name, "collection")
 
     keyspace_name = organization_name
     table_name = f"{project_name}_{collection_name}"
+    table_ref = cql_table(keyspace_name, table_name)
 
     existing_query = (
         "SELECT column_name FROM system_schema.columns WHERE keyspace_name=%s AND table_name=%s"
@@ -291,7 +311,7 @@ async def alter_cassandra_table_add_columns(
         if col in existing_cols:
             raise HTTPException(status_code=409, detail=f"Field '{col}' already exists.")
         try:
-            session.execute(f'ALTER TABLE {keyspace_name}."{table_name}" ADD "{col}" {cql_type}')
+            session.execute(cql.add_column(table_ref, col, cql_type))
             added.append(col)
         except Exception as e:
             raise HTTPException(
@@ -303,12 +323,14 @@ async def alter_cassandra_table_add_columns(
 async def alter_cassandra_table_drop_columns(
     organization_name: str, project_name: str, collection_name: str, fields: list[str]
 ) -> list[str]:
+    """Drop columns from a collection's Cassandra table and return them."""
     validate_cql_identifier(organization_name, "keyspace")
     validate_cql_identifier(project_name, "project")
     validate_cql_identifier(collection_name, "collection")
 
     keyspace_name = organization_name
     table_name = f"{project_name}_{collection_name}"
+    table_ref = cql_table(keyspace_name, table_name)
 
     existing_query = (
         "SELECT column_name FROM system_schema.columns WHERE keyspace_name=%s AND table_name=%s"
@@ -323,7 +345,7 @@ async def alter_cassandra_table_drop_columns(
         if col not in existing_cols:
             raise HTTPException(status_code=404, detail=f"Field '{col}' does not exist.")
         try:
-            session.execute(f'ALTER TABLE {keyspace_name}."{table_name}" DROP "{col}"')
+            session.execute(cql.drop_column(table_ref, col))
             removed.append(col)
         except Exception as e:
             raise HTTPException(
@@ -339,8 +361,7 @@ async def insert_data_into_table(
     validate_cql_identifier(organization_name, "keyspace")
     validate_cql_identifier(project_name, "project")
     validate_cql_identifier(collection_name, "collection")
-    keyspace_name = organization_name
-    table_name = f'"{project_name}_{collection_name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
 
     # Loop through each record and insert it into the table
     for record in records:
@@ -365,16 +386,10 @@ async def insert_data_into_table(
         # Extract day field as date object (schema expects DATE type)
         flattened_record["day"] = flattened_record["timestamp"].date()
         # Extract the column names and values for insertion
-        column_names = ", ".join([f'"{key}"' for key in flattened_record])
-        placeholders = ", ".join(["%s" for _ in flattened_record.values()])
-        values = list(flattened_record.values())
-        # Insert the record into the table
-        insert_query = f"""
-        INSERT INTO {keyspace_name}.{table_name} ({column_names})
-        VALUES ({placeholders})
-        """
         try:
-            session.execute(insert_query, values)
+            session.execute(
+                cql.insert(table_ref, flattened_record), list(flattened_record.values())
+            )
         except Exception as e:
             raise HTTPException(
                 status_code=500,

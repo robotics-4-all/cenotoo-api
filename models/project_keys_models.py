@@ -46,16 +46,38 @@ class ProjectKeyCreateRequest(BaseModel):
 
 
 class ProjectKeyResponse(BaseModel):
-    """Response model for project API key information.
+    """Response model for a newly created or regenerated API key.
+
+    The raw ``api_key`` is returned only once, at creation or regeneration.
 
     Attributes:
+        id: UUID of the key record.
         api_key: The generated API key string.
         project_id: The UUID of the associated project.
         key_type: The type of the key.
         created_at: ISO timestamp of key creation.
     """
 
+    id: uuid.UUID
     api_key: str
+    project_id: uuid.UUID
+    key_type: str
+    created_at: str
+
+
+class ProjectKeyMetadataResponse(BaseModel):
+    """Response model for API key metadata.
+
+    Never includes the raw key or its stored hash.
+
+    Attributes:
+        id: UUID of the key record.
+        project_id: The UUID of the associated project.
+        key_type: The type of the key.
+        created_at: ISO timestamp of key creation.
+    """
+
+    id: uuid.UUID
     project_id: uuid.UUID
     key_type: str
     created_at: str

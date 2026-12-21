@@ -4,7 +4,6 @@ uvicorn
 cassandra-driver==3.29.1
 psycopg2-binary
 confluent-kafka==2.4.0
-kafka-python==2.0.2
 pydantic==2.7.2
 numpy<2
 pandas==2.0.3
@@ -12,10 +11,9 @@ pytest
 httpx
 pytest-asyncio
 python-dotenv
-PyJWT>=2.8.0
-python-jose
-passlib[bcrypt]
+PyJWT>=2.15.0
+bcrypt>=4.0.0
 pydantic-settings==2.7.1
-python-multipart>=0.0.22
+python-multipart>=0.0.31
 slowapi>=0.1.9
 pyarrow==14.0.2  # pinned: last version compatible with pandas==2.0.3 + numpy<2 (unpinned resolved to v26, unimportable)

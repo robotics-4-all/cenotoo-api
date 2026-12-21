@@ -1,3 +1,4 @@
+# pylint: disable=too-many-locals
 """Collection key statistics endpoints.
 
 This module provides API endpoints for retrieving statistics about specific
@@ -9,6 +10,8 @@ from collections import Counter
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from core import cql
+from core.validators import cql_table
 from dependencies import check_project_exists, get_organization_id, verify_endpoint_access
 from utilities.cassandra_connector import get_cassandra_session
 from utilities.collection_utils import check_collection_exists, get_collection_by_id
@@ -31,7 +34,7 @@ async def get_key_statistics(
     key: str,
 ):
     """Retrieve statistics for a specific key in a collection."""
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
 
     # Get names from IDs
     organization_name = get_organization_by_id(organization_id).organization_name
@@ -41,21 +44,20 @@ async def get_key_statistics(
     ).collection_name
 
     # Form the keyspace and table names
-    keyspace_name = f'"{organization_name}"'
-    table_name = f'"{project_name}_{collection_name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
 
     try:
         # Get basic statistics
-        stats_query = f"""
-            SELECT COUNT(*) as record_count,
-                   MIN("timestamp") as first_timestamp,
-                   MAX("timestamp") as last_timestamp
-            FROM {keyspace_name}.{table_name}
-            WHERE "key" = %s
-            ALLOW FILTERING
-        """
-
-        stats_result = session.execute(stats_query, [key])
+        stats_result = session.execute(
+            cql.select(
+                table_ref,
+                'COUNT(*) AS record_count, MIN("timestamp") AS first_timestamp, '
+                'MAX("timestamp") AS last_timestamp',
+                ['"key" = %s'],
+                allow_filtering=True,
+            ),
+            [key],
+        )
         stats = stats_result.one()
 
         if stats.record_count == 0:
@@ -65,14 +67,9 @@ async def get_key_statistics(
         # partition key is composite (day, key), and Cassandra only allows
         # GROUP BY over the whole partition key, so grouping by day alone
         # is rejected. Fetch days and aggregate in Python instead.
-        daily_query = f"""
-            SELECT "day"
-            FROM {keyspace_name}.{table_name}
-            WHERE "key" = %s
-            ALLOW FILTERING
-        """
-
-        daily_results = session.execute(daily_query, [key])
+        daily_results = session.execute(
+            cql.select(table_ref, '"day"', ['"key" = %s'], allow_filtering=True), [key]
+        )
         # NOTE: the driver decodes CQL DATE to cassandra.util.Date (driver 3.29),
         # which has no strftime — but str() already yields ISO YYYY-MM-DD.
         day_counts = Counter(str(row.day) for row in daily_results if row.day)
@@ -89,6 +86,8 @@ async def get_key_statistics(
             "daily_breakdown": daily_counts,
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Failed to retrieve statistics for key '{key}': {str(e)}"

@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments
+"""Tests for the data deletion endpoints."""
+
 from collections import namedtuple
 from unittest.mock import MagicMock, patch
 

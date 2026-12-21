@@ -125,7 +125,6 @@ All configuration is via environment variables. See `.env.example` for the full 
 | `CASSANDRA_PORT` | no | Cassandra port (default: `9042`) |
 | `CASSANDRA_USERNAME` | no | Cassandra username (empty = no auth) |
 | `CASSANDRA_PASSWORD` | no | Cassandra password |
-| `ORGANIZATION_ID` | no | Organization UUID |
 | `RATE_LIMIT_DEFAULT` | no | Global rate limit (default: `120/minute`) |
 | `RATE_LIMIT_AUTH` | no | Auth endpoint rate limit (default: `10/minute`) |
 | `OTLP_ENDPOINT` | no | OpenTelemetry exporter (empty = disabled) |
@@ -180,7 +179,6 @@ Ensure the API and its infrastructure services (Cassandra, Kafka) are running an
 |----------|---------|
 | `ADMIN_USERNAME` | Admin account for initial authentication |
 | `ADMIN_PASSWORD` | Admin account password |
-| `ORGANIZATION_ID` | UUID identifying the organization |
 | `JWT_SECRET_KEY` | Secret for signing JWT tokens (must not be default in production) |
 | `API_KEY_SECRET` | Secret for API key generation (must not be default in production) |
 
@@ -234,7 +232,7 @@ curl -X PUT "$BASE_URL/api/v1/organization" \
 
 ### Step 3 — Create Users
 
-Create users within the organization (requires superadmin privileges):
+Create users within the organization (requires admin privileges):
 
 ```bash
 curl -X POST "$BASE_URL/api/v1/organizations/<org_id>/users" \
@@ -245,6 +243,14 @@ curl -X POST "$BASE_URL/api/v1/organizations/<org_id>/users" \
     "password": "SecurePass1!"
   }'
 ```
+
+The optional `role` is one of:
+
+| Role | Rights |
+|---|---|
+| `member` (default) | Use the projects assigned to them |
+| `admin` | Use all projects, create and delete projects, manage users, and assign projects, in their own organization only |
+| `superadmin` | Manage everything in every organization. Only superadmins can grant this role or change its users |
 
 Password requirements: minimum 8 characters, at least one uppercase letter, one lowercase letter, one digit, and one special character.
 
@@ -261,6 +267,15 @@ curl -X POST "$BASE_URL/api/v1/projects" \
     "description": "Smart building sensor network",
     "tags": ["building", "sensors"]
   }'
+```
+
+Creating a project requires admin privileges. Superadmins can add `?organization_id=<org_id>` to create it in another organization.
+
+Members see only the projects assigned to them, and a new member has none. Admins assign the project with:
+
+```bash
+curl -X PUT "$BASE_URL/api/v1/organizations/<org_id>/users/operator1/projects/<project_id>" \
+  -H "Authorization: Bearer <token>"
 ```
 
 Response includes the `id` (UUID) of the created project, used in subsequent steps.
@@ -280,11 +295,15 @@ Response:
 
 ```json
 {
+  "id": "<key_id>",
   "api_key": "<64-char-hex-key>",
   "project_id": "<project_id>",
-  "key_type": "write"
+  "key_type": "write",
+  "created_at": "<timestamp>"
 }
 ```
+
+The raw `api_key` is returned only when a key is created or regenerated. Store it immediately. `GET /projects/<project_id>/keys` returns metadata only (`id`, `project_id`, `key_type`, `created_at`); the API never returns the stored hash. Regenerate and delete by `key_id` with `PUT /projects/<project_id>/keys/<key_id>/regenerate` and `DELETE /projects/<project_id>/keys/<key_id>`.
 
 API keys can be used for authentication via the `X-API-Key` header as an alternative to JWT tokens. Access levels:
 

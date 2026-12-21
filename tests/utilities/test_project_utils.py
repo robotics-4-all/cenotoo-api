@@ -1,3 +1,6 @@
+# pylint: disable=too-few-public-methods
+"""Tests for utilities.project_utils."""
+
 import uuid
 from collections import namedtuple
 from unittest.mock import MagicMock, patch

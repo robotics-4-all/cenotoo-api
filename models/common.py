@@ -1,3 +1,5 @@
+"""Shared Pydantic models such as paginated responses."""
+
 from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel

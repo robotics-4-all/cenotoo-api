@@ -1,3 +1,5 @@
+"""Tests for the authentication dependencies."""
+
 import uuid
 from collections import namedtuple
 from unittest.mock import patch
@@ -7,21 +9,9 @@ from fastapi import HTTPException
 
 from dependencies import (
     check_api_key,
-    get_organization_id,
     validate_api_key,
     verify_superadmin,
 )
-
-
-class TestGetOrganizationId:
-    """Tests for get_organization_id."""
-
-    def test_returns_uuid(self):
-        """Verify that getting the organization ID returns a valid UUID object."""
-        with patch("dependencies.settings") as mock_settings:
-            mock_settings.organization_id = str(uuid.uuid4())
-            result = get_organization_id()
-        assert isinstance(result, uuid.UUID)
 
 
 class TestCheckApiKey:

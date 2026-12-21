@@ -12,6 +12,8 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel
 
+from core import cql
+from core.validators import cql_table
 from dependencies import check_project_exists, get_organization_id, verify_master_access
 from utilities.cassandra_connector import get_cassandra_session
 from utilities.collection_utils import check_collection_exists, get_collection_by_id
@@ -36,6 +38,127 @@ class DeleteDataRequest(BaseModel):
     key: str | None = None
     timestamp_from: str | None = None
     timestamp_to: str | None = None
+
+
+def _parse_timestamp(value: str | None, label: str) -> datetime | None:
+    """Parse an ISO timestamp from the request, or return None when absent."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid {label} format. Use ISO format."
+        ) from e
+
+
+def _time_conditions(
+    ts_from: datetime | None, ts_to: datetime | None
+) -> tuple[list[str], list[Any]]:
+    """Build the timestamp range conditions and their bind parameters."""
+    if ts_from and ts_to:
+        return ['"timestamp" >= %s AND "timestamp" <= %s'], [ts_from, ts_to]
+    if ts_from:
+        return ['"timestamp" >= %s'], [ts_from]
+    if ts_to:
+        return ['"timestamp" <= %s'], [ts_to]
+    return [], []
+
+
+def _delete_partitions(
+    table_ref: str,
+    partitions: list[tuple[Any, Any]],
+    ts_from: datetime | None,
+    ts_to: datetime | None,
+) -> None:
+    """Delete rows of each (day, key) partition, limited to the timestamp range if given."""
+    time_conditions, time_params = _time_conditions(ts_from, ts_to)
+    for day, key in partitions:
+        session.execute(
+            cql.delete(table_ref, ['"day" = %s', '"key" = %s', *time_conditions]),
+            [day, key, *time_params],
+        )
+
+
+def _no_data(message: str, delete_request: DeleteDataRequest) -> dict[str, Any]:
+    """Build the response for a deletion that matched no data."""
+    return {"message": message, "criteria": _criteria(delete_request)}
+
+
+def _criteria(delete_request: DeleteDataRequest) -> dict[str, Any]:
+    """Echo the deletion criteria from the request."""
+    return {
+        "key": delete_request.key,
+        "timestamp_from": delete_request.timestamp_from,
+        "timestamp_to": delete_request.timestamp_to,
+    }
+
+
+def _delete_key(
+    table_ref: str,
+    delete_request: DeleteDataRequest,
+    ts_from: datetime | None,
+    ts_to: datetime | None,
+) -> dict[str, Any] | None:
+    """Delete data of one key; return a response when nothing matched."""
+    key = delete_request.key
+    if not ts_from and not ts_to:
+        # Delete all data for this key across all days
+        # We need to select both day and key for DISTINCT to work with
+        # WHERE clause
+        days_query = cql.select(
+            table_ref,
+            "DISTINCT " + cql.columns(["day", "key"]),
+            ['"key" = %s'],
+            allow_filtering=True,
+        )
+        days = [row.day for row in session.execute(days_query, [key])]
+        if not days:
+            return _no_data("No data found for the specified key", delete_request)
+        for day in days:
+            session.execute(cql.delete(table_ref, ['"day" = %s', '"key" = %s']), [day, key])
+        return None
+
+    # Since Cassandra doesn't allow DISTINCT with WHERE on clustering columns,
+    # we scan for this specific key and extract unique days
+    time_conditions, time_params = _time_conditions(ts_from, ts_to)
+    scan_query = cql.select(
+        table_ref,
+        cql.columns(["day", "key"]),
+        ['"key" = %s', *time_conditions],
+        allow_filtering=True,
+    )
+    unique_days = {row.day for row in session.execute(scan_query, [key, *time_params])}
+    if not unique_days:
+        return _no_data("No data found for the specified criteria", delete_request)
+    _delete_partitions(table_ref, [(day, key) for day in unique_days], ts_from, ts_to)
+    return None
+
+
+def _delete_time_range(
+    table_ref: str,
+    delete_request: DeleteDataRequest,
+    ts_from: datetime | None,
+    ts_to: datetime | None,
+) -> dict[str, Any] | None:
+    """Delete data of all keys within the timestamp range; return a response if none matched."""
+    if not ts_from and not ts_to:
+        raise HTTPException(
+            status_code=400,
+            detail="When no key is specified, at least one timestamp filter must be provided",
+        )
+
+    # Since Cassandra doesn't allow DISTINCT with WHERE on clustering columns,
+    # scan all data in the range and extract the unique (day, key) partitions
+    time_conditions, time_params = _time_conditions(ts_from, ts_to)
+    scan_query = cql.select(
+        table_ref, cql.columns(["day", "key"]), time_conditions, allow_filtering=True
+    )
+    partitions = {(row.day, row.key) for row in session.execute(scan_query, time_params)}
+    if not partitions:
+        return _no_data("No data found for the specified time range", delete_request)
+    _delete_partitions(table_ref, list(partitions), ts_from, ts_to)
+    return None
 
 
 @router.delete(
@@ -65,7 +188,7 @@ async def delete_data_from_collection(
 
     Note: This endpoint requires a master API key for authorization.
     """
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
 
     # Get names from IDs
     organization_name = get_organization_by_id(organization_id).organization_name
@@ -75,8 +198,7 @@ async def delete_data_from_collection(
     ).collection_name
 
     # Form the keyspace and table names
-    keyspace_name = f'"{organization_name}"'
-    table_name = f'"{project_name}_{collection_name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
 
     # Validate that at least one criteria is provided
     if (
@@ -90,207 +212,17 @@ async def delete_data_from_collection(
         )
 
     try:
-        # Convert timestamps to datetime objects if provided
-        ts_from = None
-        ts_to = None
-        if delete_request.timestamp_from:
-            try:
-                ts_from = datetime.fromisoformat(
-                    delete_request.timestamp_from.replace("Z", "+00:00")
-                )
-            except ValueError as e:
-                raise HTTPException(
-                    status_code=400, detail="Invalid timestamp_from format. Use ISO format."
-                ) from e
-        if delete_request.timestamp_to:
-            try:
-                ts_to = datetime.fromisoformat(delete_request.timestamp_to.replace("Z", "+00:00"))
-            except ValueError as e:
-                raise HTTPException(
-                    status_code=400, detail="Invalid timestamp_to format. Use ISO format."
-                ) from e
+        ts_from = _parse_timestamp(delete_request.timestamp_from, "timestamp_from")
+        ts_to = _parse_timestamp(delete_request.timestamp_to, "timestamp_to")
 
-        # Handle different deletion scenarios
         if delete_request.key:
-            # Case 1: Specific key deletion
-            if not ts_from and not ts_to:
-                # Delete all data for this key across all days
-                # We need to select both day and key for DISTINCT to work with
-                # WHERE clause
-                days_query = (
-                    f'SELECT DISTINCT "day", "key" FROM {keyspace_name}.{table_name} '
-                    'WHERE "key" = %s ALLOW FILTERING'
-                )
-                days_result = session.execute(days_query, [delete_request.key])
-                days = [row.day for row in days_result]
-
-                if not days:
-                    return {
-                        "message": "No data found for the specified key",
-                        "criteria": {
-                            "key": delete_request.key,
-                            "timestamp_from": delete_request.timestamp_from,
-                            "timestamp_to": delete_request.timestamp_to,
-                        },
-                    }
-
-                # Delete data for each day
-                for day in days:
-                    day_delete_query = (
-                        f'DELETE FROM {keyspace_name}.{table_name} WHERE "day" = %s AND "key" = %s'
-                    )
-                    session.execute(day_delete_query, [day, delete_request.key])
-
-            else:
-                # Delete data for specific key with timestamp filters
-                # Since Cassandra doesn't allow DISTINCT with WHERE on clustering columns,
-                # we scan for this specific key and extract unique days
-                time_conditions = []
-                time_params: list[Any] = [delete_request.key]
-
-                if ts_from and ts_to:
-                    time_conditions.append('"timestamp" >= %s AND "timestamp" <= %s')
-                    time_params.extend([ts_from, ts_to])
-                elif ts_from:
-                    time_conditions.append('"timestamp" >= %s')
-                    time_params.append(ts_from)
-                elif ts_to:
-                    time_conditions.append('"timestamp" <= %s')
-                    time_params.append(ts_to)
-
-                time_where = " AND ".join(time_conditions)
-                # Use regular SELECT to get all matching records for this key
-                scan_query = (
-                    f'SELECT "day", "key" FROM {keyspace_name}.{table_name} '
-                    f'WHERE "key" = %s AND {time_where} ALLOW FILTERING'
-                )
-                scan_result = session.execute(scan_query, time_params)
-
-                # Extract unique days for this key
-                unique_days = set()
-                for row in scan_result:
-                    unique_days.add(row.day)
-
-                days = list(unique_days)
-
-                if not days:
-                    return {
-                        "message": "No data found for the specified criteria",
-                        "criteria": {
-                            "key": delete_request.key,
-                            "timestamp_from": delete_request.timestamp_from,
-                            "timestamp_to": delete_request.timestamp_to,
-                        },
-                    }
-
-                # Delete data for each day with timestamp conditions
-                for day in days:
-                    day_conditions = ['"day" = %s', '"key" = %s']
-                    day_params = [day, delete_request.key]
-
-                    if ts_from and ts_to:
-                        day_conditions.append('"timestamp" >= %s AND "timestamp" <= %s')
-                        day_params.extend([ts_from, ts_to])
-                    elif ts_from:
-                        day_conditions.append('"timestamp" >= %s')
-                        day_params.append(ts_from)
-                    elif ts_to:
-                        day_conditions.append('"timestamp" <= %s')
-                        day_params.append(ts_to)
-
-                    day_where_clause = " AND ".join(day_conditions)
-                    day_delete_query = (
-                        f"DELETE FROM {keyspace_name}.{table_name} WHERE {day_where_clause}"
-                    )
-                    session.execute(day_delete_query, day_params)
-
+            no_data = _delete_key(table_ref, delete_request, ts_from, ts_to)
         else:
-            # Case 2: Delete data across ALL keys within timestamp range
-            # This requires finding all (day, key) combinations within the
-            # timestamp range
-            if not ts_from and not ts_to:
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        "When no key is specified, at least one timestamp filter must be provided"
-                    ),
-                )
+            no_data = _delete_time_range(table_ref, delete_request, ts_from, ts_to)
+        if no_data:
+            return no_data
 
-            # Since Cassandra doesn't allow DISTINCT with WHERE on clustering columns,
-            # we need to use a different approach: scan all data and filter by timestamp
-            # This will be less efficient but works within Cassandra's
-            # constraints
-
-            # Build query to scan all data within timestamp range
-            time_conditions = []
-            time_params = []
-
-            if ts_from and ts_to:
-                time_conditions.append('"timestamp" >= %s AND "timestamp" <= %s')
-                time_params.extend([ts_from, ts_to])
-            elif ts_from:
-                time_conditions.append('"timestamp" >= %s')
-                time_params.append(ts_from)
-            elif ts_to:
-                time_conditions.append('"timestamp" <= %s')
-                time_params.append(ts_to)
-
-            time_where = " AND ".join(time_conditions)
-            # Use regular SELECT to get all matching records, then extract
-            # unique partitions
-            scan_query = (
-                f'SELECT "day", "key" FROM {keyspace_name}.{table_name} '
-                f"WHERE {time_where} ALLOW FILTERING"
-            )
-            scan_result = session.execute(scan_query, time_params)
-
-            # Extract unique (day, key) combinations
-            unique_partitions = set()
-            for row in scan_result:
-                unique_partitions.add((row.day, row.key))
-
-            partitions = list(unique_partitions)
-
-            if not partitions:
-                return {
-                    "message": "No data found for the specified time range",
-                    "criteria": {
-                        "key": delete_request.key,
-                        "timestamp_from": delete_request.timestamp_from,
-                        "timestamp_to": delete_request.timestamp_to,
-                    },
-                }
-
-            # Delete data for each (day, key) partition with timestamp
-            # conditions
-            for day, key in partitions:
-                day_conditions = ['"day" = %s', '"key" = %s']
-                day_params = [day, key]
-
-                if ts_from and ts_to:
-                    day_conditions.append('"timestamp" >= %s AND "timestamp" <= %s')
-                    day_params.extend([ts_from, ts_to])
-                elif ts_from:
-                    day_conditions.append('"timestamp" >= %s')
-                    day_params.append(ts_from)
-                elif ts_to:
-                    day_conditions.append('"timestamp" <= %s')
-                    day_params.append(ts_to)
-
-                day_where_clause = " AND ".join(day_conditions)
-                day_delete_query = (
-                    f"DELETE FROM {keyspace_name}.{table_name} WHERE {day_where_clause}"
-                )
-                session.execute(day_delete_query, day_params)
-
-        return {
-            "message": "Data deleted successfully",
-            "criteria": {
-                "key": delete_request.key,
-                "timestamp_from": delete_request.timestamp_from,
-                "timestamp_to": delete_request.timestamp_to,
-            },
-        }
+        return {"message": "Data deleted successfully", "criteria": _criteria(delete_request)}
 
     except HTTPException:
         raise

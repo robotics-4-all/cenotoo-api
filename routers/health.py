@@ -1,12 +1,16 @@
+"""Liveness and readiness endpoints."""
+
 import logging
 from typing import Any
 
+import confluent_kafka
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
 from config import settings
 from models.common import HealthResponse, ReadyResponse
+from utilities import cassandra_connector, postgres_connector
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +43,7 @@ async def ready() -> dict[str, Any] | Response:
     all_ok = True
 
     try:
-        from utilities.cassandra_connector import get_cassandra_session
-
-        session = get_cassandra_session()
+        session = cassandra_connector.get_cassandra_session()
         session.execute("SELECT release_version FROM system.local")
         checks["cassandra"] = "ok"
     except Exception as e:
@@ -50,9 +52,7 @@ async def ready() -> dict[str, Any] | Response:
         all_ok = False
 
     try:
-        from utilities.postgres_connector import pg_fetchone
-
-        pg_fetchone("SELECT 1")
+        postgres_connector.pg_fetchone("SELECT 1")
         checks["postgres"] = "ok"
     except Exception as e:
         logger.warning("Readiness: PostgreSQL check failed: %s", e)
@@ -60,15 +60,13 @@ async def ready() -> dict[str, Any] | Response:
         all_ok = False
 
     try:
-        from confluent_kafka import Consumer
-
         conf = {"bootstrap.servers": settings.kafka_brokers, "group.id": "cenotoo-health"}
         if settings.kafka_username:
             conf["security.protocol"] = settings.kafka_security_protocol
             conf["sasl.mechanism"] = settings.kafka_sasl_mechanism
             conf["sasl.username"] = settings.kafka_username
             conf["sasl.password"] = settings.kafka_password
-        consumer = Consumer(conf)
+        consumer = confluent_kafka.Consumer(conf)
         consumer.list_topics(timeout=5)
         consumer.close()
         checks["kafka"] = "ok"

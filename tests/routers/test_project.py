@@ -1,3 +1,6 @@
+# pylint: disable=import-outside-toplevel
+"""Tests for the project endpoints."""
+
 import uuid
 from unittest.mock import AsyncMock, patch
 
@@ -5,10 +8,9 @@ from unittest.mock import AsyncMock, patch
 class TestProjectEndpoints:
     """Tests for the project endpoints."""
 
-    def test_create_project(self, client, sample_org_id):
+    def test_create_project(self, client):
         """Verify creating a project returns 200."""
         with (
-            patch("routers.project.get_organization_id", return_value=sample_org_id),
             patch("routers.project.create_project_service", new_callable=AsyncMock) as mock_svc,
         ):
             mock_svc.return_value = {
@@ -30,7 +32,6 @@ class TestProjectEndpoints:
         """Verify getting all projects returns 200."""
         proj_id = uuid.uuid4()
         with (
-            patch("routers.project.get_organization_id", return_value=sample_org_id),
             patch("routers.project.get_all_projects_service", new_callable=AsyncMock) as mock_svc,
         ):
             mock_svc.return_value = [
@@ -90,11 +91,10 @@ class TestProjectEndpoints:
         assert response.status_code == 200
         assert response.json()["project_name"] == "proj1"
 
-    def test_delete_project(self, client, sample_org_id):
+    def test_delete_project(self, client):
         """Verify deleting a project returns 200."""
         project_id = uuid.uuid4()
         with (
-            patch("routers.project.get_organization_id", return_value=sample_org_id),
             patch(
                 "routers.project.delete_project_service",
                 new_callable=AsyncMock,

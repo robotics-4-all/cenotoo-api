@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments
+"""Helpers for building and submitting Flink jobs."""
+
 import logging
 from typing import Any
 
@@ -40,7 +43,9 @@ _UNIT_FLINK: dict[str, str] = {
 
 
 def build_sink_topic(org: str, project: str, collection: str, job: GuidedJobRequest) -> str:
-    return f"{org}.{project}.{collection}.stats.{job.window_size}{job.unit}.{job.metric}.{job.attribute}"
+    """Build the stats sink topic name for a guided job."""
+    window = f"{job.window_size}{job.unit}"
+    return f"{org}.{project}.{collection}.stats.{window}.{job.metric}.{job.attribute}"
 
 
 def _kafka_auth_props(indent: str = "  ") -> str:
@@ -49,7 +54,8 @@ def _kafka_auth_props(indent: str = "  ") -> str:
     return (
         f"\n{indent}'properties.security.protocol' = '{settings.kafka_security_protocol}',"
         f"\n{indent}'properties.sasl.mechanism' = '{settings.kafka_sasl_mechanism}',"
-        f"\n{indent}'properties.sasl.jaas.config' = 'org.apache.kafka.common.security.scram.ScramLoginModule"
+        f"\n{indent}'properties.sasl.jaas.config' = "
+        "'org.apache.kafka.common.security.scram.ScramLoginModule"
         f' required username="{settings.kafka_username}" password="{settings.kafka_password}";\','
     )
 
@@ -108,9 +114,18 @@ def _insert_dml(
         end_expr = f"TUMBLE_END(`proc_time`, INTERVAL '{window_size}' {flink_unit})"
     else:
         step = sliding_step or 1
-        window_expr = f"HOP(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' {flink_unit})"
-        start_expr = f"HOP_START(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' {flink_unit})"
-        end_expr = f"HOP_END(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' {flink_unit})"
+        window_expr = (
+            f"HOP(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' "
+            f"{flink_unit})"
+        )
+        start_expr = (
+            f"HOP_START(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' "
+            f"{flink_unit})"
+        )
+        end_expr = (
+            f"HOP_END(`proc_time`, INTERVAL '{step}' {flink_unit}, INTERVAL '{window_size}' "
+            f"{flink_unit})"
+        )
 
     return (
         f"INSERT INTO KafkaSink\n"
@@ -128,7 +143,8 @@ def _insert_dml(
 def _source_ddl_full(topic: str, fields: dict[str, str]) -> str:
     auth = _kafka_auth_props()
     col_lines = "\n".join(
-        f"  `{name}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')}," for name, ftype in fields.items()
+        f"  `{name.replace('`', '``')}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')},"
+        for name, ftype in fields.items()
     )
     return (
         f"CREATE TABLE KafkaSource (\n"
@@ -166,8 +182,10 @@ def _sink_ddl_custom(sink_topic: str) -> str:
 
 
 def get_source_ddl_display(fields: dict[str, str]) -> str:
+    """Return a display-only KafkaSource CREATE TABLE for the given fields."""
     col_lines = "\n".join(
-        f"  `{name}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')}," for name, ftype in fields.items()
+        f"  `{name.replace('`', '``')}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')},"
+        for name, ftype in fields.items()
     )
     return (
         f"CREATE TABLE KafkaSource (\n"
@@ -183,7 +201,8 @@ def get_source_ddl_display(fields: dict[str, str]) -> str:
 def _source_ddl_named(topic: str, fields: dict[str, str], table_name: str) -> str:
     auth = _kafka_auth_props()
     col_lines = "\n".join(
-        f"  `{name}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')}," for name, ftype in fields.items()
+        f"  `{name.replace('`', '``')}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')},"
+        for name, ftype in fields.items()
     )
     return (
         f"CREATE TABLE {table_name} (\n"
@@ -203,8 +222,10 @@ def _source_ddl_named(topic: str, fields: dict[str, str], table_name: str) -> st
 
 
 def get_collection_ddl_display(table_name: str, fields: dict[str, str]) -> str:
+    """Return a display-only CREATE TABLE named table_name for the given fields."""
     col_lines = "\n".join(
-        f"  `{name}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')}," for name, ftype in fields.items()
+        f"  `{name.replace('`', '``')}` {_USER_TO_FLINK_TYPES.get(ftype, 'STRING')},"
+        for name, ftype in fields.items()
     )
     return (
         f"CREATE TABLE {table_name} (\n"
@@ -222,6 +243,7 @@ def generate_cross_collection_job_statements(
     sink_topic: str,
     user_sql: str,
 ) -> list[str]:
+    """Build statements joining sources into sink_topic using user_sql."""
     stmts: list[str] = [f"ADD JAR '{_KAFKA_CONNECTOR_JAR}'"]
     for col in source_collections:
         stmts.append(_source_ddl_named(col["topic"], col["fields"], col["table_name"]))
@@ -236,6 +258,7 @@ def generate_custom_job_statements(
     sink_topic: str,
     user_sql: str,
 ) -> list[str]:
+    """Build statements for a custom job from source_topic to sink_topic."""
     return [
         f"ADD JAR '{_KAFKA_CONNECTOR_JAR}'",
         _IDLE_TIMEOUT_STMT,
@@ -263,6 +286,7 @@ def generate_guided_job_statements(
     job: GuidedJobRequest,
     sink_topic: str,
 ) -> list[str]:
+    """Build SQL statements for a guided aggregation job on one collection."""
     source_topic = f"{org}.{project}.{collection}"
     return [
         f"ADD JAR '{_KAFKA_CONNECTOR_JAR}'",
@@ -281,6 +305,7 @@ def generate_guided_job_statements(
 
 
 async def gateway_create_session() -> str:
+    """Create a Flink SQL Gateway session and return its handle."""
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.post(f"{settings.flink_sql_gateway_url}/v1/sessions")
         resp.raise_for_status()
@@ -288,6 +313,7 @@ async def gateway_create_session() -> str:
 
 
 async def gateway_submit_statement(session_handle: str, statement: str) -> str:
+    """Submit a statement and return the resulting operation handle."""
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.post(
             f"{settings.flink_sql_gateway_url}/v1/sessions/{session_handle}/statements",
@@ -300,6 +326,7 @@ async def gateway_submit_statement(session_handle: str, statement: str) -> str:
 async def gateway_get_operation_status(
     session_handle: str, operation_handle: str
 ) -> dict[str, Any]:
+    """Return the status payload for a SQL Gateway operation."""
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.get(
             f"{settings.flink_sql_gateway_url}/v1/sessions/{session_handle}"
@@ -310,6 +337,7 @@ async def gateway_get_operation_status(
 
 
 async def gateway_cancel_session(session_handle: str) -> None:
+    """Cancel a SQL Gateway session, logging a warning on failure."""
     async with httpx.AsyncClient(timeout=10.0) as client:
         try:
             await client.delete(f"{settings.flink_sql_gateway_url}/v1/sessions/{session_handle}")

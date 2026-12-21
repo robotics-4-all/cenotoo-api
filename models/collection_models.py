@@ -39,11 +39,15 @@ class CollectionUpdateRequest(BaseModel):
 
 
 class SchemaEvolutionRequest(BaseModel):
+    """Request body for evolving a collection schema."""
+
     add_fields: dict[str, str] = {}
     remove_fields: list[str] = []
 
 
 class CollectionMetricsResponse(BaseModel):
+    """Response body describing collection metrics."""
+
     collection_id: uuid.UUID
     collection_name: str
     project_id: uuid.UUID

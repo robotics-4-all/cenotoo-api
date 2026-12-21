@@ -4,7 +4,12 @@
 This module defines Pydantic models for user-related requests and responses.
 """
 
+import uuid
+from typing import Literal
+
 from pydantic import BaseModel
+
+Role = Literal["member", "admin", "superadmin"]
 
 
 class UserRequest(BaseModel):
@@ -18,7 +23,7 @@ class UserRequest(BaseModel):
 
     username: str
     password: str
-    role: str = "member"
+    role: Role = "member"
 
 
 class Username(BaseModel):
@@ -32,5 +37,21 @@ class Username(BaseModel):
 
 
 class UserRoleUpdateRequest(BaseModel):
+    """Request body for changing a user's role."""
+
     username: str
-    role: str
+    role: Role
+
+
+class CurrentUserResponse(BaseModel):
+    """The logged-in user, as returned by GET /users/me.
+
+    Attributes:
+        username: The user's unique username.
+        role: The user's role. A missing role counts as 'member'.
+        organization_id: The organization the user belongs to.
+    """
+
+    username: str
+    role: Role
+    organization_id: uuid.UUID
