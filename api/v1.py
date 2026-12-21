@@ -8,6 +8,7 @@ with its own router and mount it at /api/v2 in main.py.
 from fastapi import APIRouter
 
 from routers import (
+    api_keys,
     auth,
     collection_keys,
     collections,
@@ -35,6 +36,7 @@ router.include_router(auth.router)
 router.include_router(organization.router)
 router.include_router(project.router)
 router.include_router(project_keys.router)
+router.include_router(api_keys.router)
 router.include_router(collections.router)
 router.include_router(collection_keys.router)
 router.include_router(send_data.router)
