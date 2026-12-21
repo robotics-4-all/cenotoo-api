@@ -415,6 +415,152 @@ def check_project_exists(
     return project
 
 
+@dataclass(frozen=True)
+class ProjectCaller:
+    """The caller of a project endpoint: a JWT user or an API key.
+
+    Attributes:
+        user: The authenticated user for JWT callers, None for API keys.
+        principal: The resolved API key, None for JWT callers.
+    """
+
+    user: Any = None
+    principal: KeyPrincipal | None = None
+
+
+def is_scoped_master(principal: KeyPrincipal | None) -> bool:
+    """Return True for a grant-based master key (legacy master keys are excluded)."""
+    return principal is not None and principal.scope == "scoped" and principal.key_type == "master"
+
+
+def get_project_caller(
+    jwt_token: str | None = Depends(oauth2_scheme),
+    api_key: str | None = Depends(header_scheme),
+) -> ProjectCaller:
+    """Authenticate a project endpoint caller by JWT or by any valid API key.
+
+    Args:
+        jwt_token: Optional JWT token.
+        api_key: Optional API key.
+
+    Returns:
+        ProjectCaller with either the user or the key principal set.
+
+    Raises:
+        HTTPException: 401 if no valid credentials are provided; 403 if a JWT
+            user does not belong to the organization.
+    """
+    if jwt_token:
+        user = verify_user_belongs_to_organization(get_current_user_from_jwt(jwt_token))
+        return ProjectCaller(user=user)
+    if api_key:
+        return ProjectCaller(principal=resolve_api_key_principal(api_key))
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No credentials provided")
+
+
+def verify_admin_or_master_key(
+    caller: ProjectCaller = Depends(get_project_caller),
+) -> ProjectCaller:
+    """Allow JWT callers (unchanged) and scoped master keys to manage projects.
+
+    Args:
+        caller: The authenticated caller.
+
+    Returns:
+        The caller if it may create, update or delete projects.
+
+    Raises:
+        HTTPException: 403 for legacy keys and read/write keys.
+    """
+    if caller.principal is not None and not is_scoped_master(caller.principal):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only organization-scoped master keys can manage projects",
+        )
+    return caller
+
+
+def select_master_key_organization(
+    principal: KeyPrincipal, organization_id: uuid.UUID | None
+) -> uuid.UUID:
+    """Return the organization a scoped master key creates a project in.
+
+    Args:
+        principal: A scoped master key.
+        organization_id: The requested organization, optional with one grant.
+
+    Returns:
+        The requested organization, or the only granted one.
+
+    Raises:
+        HTTPException: 403 if the key has no grants or the organization is not
+            granted; 422 if the key has several grants and none was requested.
+    """
+    granted = principal.organization_ids
+    if not granted:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This API key has no organization grants",
+        )
+    if organization_id is None:
+        if len(granted) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="organization_id is required for keys granted several organizations",
+            )
+        return granted[0]
+    if organization_id not in granted:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You don't have access to this organization.",
+        )
+    return organization_id
+
+
+def get_project_for_caller(
+    project_id: uuid.UUID,
+    jwt_token: str | None = Depends(oauth2_scheme),
+    api_key: str | None = Depends(header_scheme),
+):
+    """Load a project the caller may access, by JWT or API key.
+
+    JWT callers act on the deployment organization (unchanged). Scoped master
+    keys reach projects in their granted organizations; other keys must be
+    authorized for the project itself.
+
+    Args:
+        project_id: The project UUID being accessed.
+        jwt_token: Optional JWT token.
+        api_key: Optional API key.
+
+    Returns:
+        The project row.
+
+    Raises:
+        HTTPException: 401 without valid credentials or for a non-master key that
+            does not reach the project; 403 for a master key whose organizations
+            do not own the project; 404 if the project does not exist.
+    """
+    if jwt_token:
+        verify_user_belongs_to_organization(get_current_user_from_jwt(jwt_token))
+        return check_project_exists(project_id, get_organization_id())
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="No credentials provided"
+        )
+    principal = resolve_api_key_principal(api_key)
+    if is_scoped_master(principal):
+        for organization_id in principal.organization_ids:
+            project = get_project_by_id(project_id, organization_id)
+            if project:
+                return project
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="You cannot access this project"
+        )
+    authorized = validate_api_key(api_key, project_id)
+    return check_project_exists(project_id, authorized.organization_ids[0])
+
+
 def generate_filter_condition(prop_name, operator, prop_value):
     """Generate a filter condition string for database queries.
 

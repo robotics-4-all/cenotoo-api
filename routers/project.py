@@ -1,7 +1,8 @@
 """Project management endpoints.
 
 This module provides API endpoints for creating, updating, deleting,
-and retrieving projects within organizations.
+and retrieving projects within organizations. Every endpoint accepts a JWT
+or an API key; only organization-scoped master keys may change projects.
 """
 
 import uuid
@@ -9,10 +10,13 @@ import uuid
 from fastapi import APIRouter, Depends, Query
 
 from dependencies import (
-    check_project_exists,
+    ProjectCaller,
     get_organization_id,
-    verify_endpoint_access,
-    verify_user_belongs_to_organization,
+    get_project_caller,
+    get_project_for_caller,
+    is_scoped_master,
+    select_master_key_organization,
+    verify_admin_or_master_key,
 )
 from models.common import PaginatedResponse
 from models.project_models import ProjectCreateRequest, ProjectResponse, ProjectUpdateRequest
@@ -23,29 +27,40 @@ from services.project_service import (
     get_project_by_id_service,
     update_project_service,
 )
+from utilities.project_utils import get_api_key_projects_from_db
 
 router = APIRouter()
 TAG = "Project Management"
 
 
-@router.post("/projects", tags=[TAG], dependencies=[Depends(verify_user_belongs_to_organization)])
-async def create_project(project_data: ProjectCreateRequest):
+@router.post("/projects", tags=[TAG])
+async def create_project(
+    project_data: ProjectCreateRequest,
+    organization_id: uuid.UUID | None = None,
+    caller: ProjectCaller = Depends(verify_admin_or_master_key),
+):
     """Create a new project in the organization.
 
     Args:
         project_data: Project creation request with name, description, and tags.
+        organization_id: Target organization for scoped master keys; required
+            when the key is granted several organizations. Ignored for JWT callers.
+        caller: The authenticated JWT user or scoped master key.
 
     Returns:
         Created project information.
     """
-    organization_id = get_organization_id()
-    return await create_project_service(organization_id, project_data)
+    if caller.principal is not None:
+        target_organization_id = select_master_key_organization(caller.principal, organization_id)
+    else:
+        target_organization_id = get_organization_id()
+    return await create_project_service(target_organization_id, project_data)
 
 
 @router.put(
     "/projects/{project_id}",
     tags=[TAG],
-    dependencies=[Depends(verify_user_belongs_to_organization), Depends(check_project_exists)],
+    dependencies=[Depends(verify_admin_or_master_key), Depends(get_project_for_caller)],
 )
 async def update_project(
     project_id: uuid.UUID,
@@ -67,7 +82,7 @@ async def update_project(
 @router.delete(
     "/projects/{project_id}",
     tags=[TAG],
-    dependencies=[Depends(verify_user_belongs_to_organization), Depends(check_project_exists)],
+    dependencies=[Depends(verify_admin_or_master_key), Depends(get_project_for_caller)],
 )
 async def delete_project(
     project_id: uuid.UUID,
@@ -84,14 +99,26 @@ async def delete_project(
     return {"message": "Project successfully deleted"}
 
 
-@router.get("/projects", tags=[TAG], dependencies=[Depends(verify_user_belongs_to_organization)])
+@router.get("/projects", tags=[TAG])
 async def get_all_projects(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
+    caller: ProjectCaller = Depends(get_project_caller),
 ):
-    """Retrieve all projects for the current organization with pagination."""
-    organization_id = get_organization_id()
-    all_projects = await get_all_projects_service(organization_id)
+    """Retrieve the projects the caller reaches, with pagination.
+
+    JWT callers get the deployment organization's projects, scoped master keys
+    the projects of their granted organizations, other keys their own projects.
+    """
+    if caller.principal is None:
+        all_projects = await get_all_projects_service(get_organization_id())
+    elif is_scoped_master(caller.principal):
+        all_projects = []
+        for organization_id in caller.principal.organization_ids:
+            all_projects.extend(await get_all_projects_service(organization_id))
+    else:
+        rows = await get_api_key_projects_from_db(caller.principal.key_id)
+        all_projects = [await get_project_by_id_service(row) for row in rows]
     page = all_projects[offset : offset + limit]
     return PaginatedResponse(items=page, total=len(all_projects), offset=offset, limit=limit)
 
@@ -100,9 +127,8 @@ async def get_all_projects(
     "/projects/{project_id}",
     tags=[TAG],
     response_model=ProjectResponse,
-    dependencies=[Depends(verify_endpoint_access)],
 )
-async def get_project_by_id(project=Depends(check_project_exists)):
+async def get_project_by_id(project=Depends(get_project_for_caller)):
     """Retrieve a specific project by its ID.
 
     Args:
