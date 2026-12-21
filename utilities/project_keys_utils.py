@@ -88,6 +88,69 @@ def fetch_project_keys_by_category(project_id: uuid.UUID, key_category: str):
     return keys
 
 
+# Keys reaching a project, mirroring the reach rules of cenotoo_key_authorize:
+# legacy keys bound to the project, scoped master keys granted the project's
+# organization, and scoped read/write keys of that organization granted the project.
+KEYS_REACHING_PROJECT_QUERY = """
+    SELECT k.id, k.api_key, k.key_type, k.name, k.created_at,
+           CASE WHEN k.project_id IS NOT NULL THEN 'legacy' ELSE 'scoped' END AS scope,
+           CASE
+               WHEN k.revoked_at IS NOT NULL THEN 'revoked'
+               WHEN k.expires_at IS NOT NULL AND k.expires_at <= now() THEN 'expired'
+               ELSE 'active'
+           END AS status
+    FROM api_keys k
+    JOIN project p ON p.id = %s
+    WHERE (
+        k.project_id = p.id
+        OR (
+            k.project_id IS NULL AND k.key_type = 'master'
+            AND EXISTS (
+                SELECT 1 FROM api_key_organizations g
+                WHERE g.api_key_id = k.id AND g.organization_id = p.organization_id
+            )
+        )
+        OR (
+            k.project_id IS NULL AND k.key_type IN ('read', 'write')
+            AND k.organization_id = p.organization_id
+            AND EXISTS (
+                SELECT 1 FROM api_key_projects g
+                WHERE g.api_key_id = k.id AND g.project_id = p.id
+            )
+        )
+    )
+"""
+
+
+def fetch_keys_reaching_project(project_id: uuid.UUID, key_category: str):
+    """Retrieve legacy and scoped API keys that reach a project.
+
+    Args:
+        project_id: UUID of the project.
+        key_category: Category of keys to fetch ('all', 'read', 'write', 'master').
+
+    Returns:
+        List of key records with id, api_key (hash), key_type, name, created_at,
+        scope ('legacy' or 'scoped') and status ('active', 'revoked' or 'expired').
+
+    Raises:
+        HTTPException: If the query fails.
+    """
+    query = KEYS_REACHING_PROJECT_QUERY
+    params: tuple = (project_id,)
+    if key_category != "all":
+        query += " AND k.key_type = %s"
+        params = (project_id, key_category)
+    query += " ORDER BY k.created_at, k.id"
+    try:
+        return pg_fetchall(query, params)
+    except Exception as e:
+        logging.error("Error fetching keys reaching project: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to fetch project keys"
+        ) from e
+
+
 def update_project_key(key_id: uuid.UUID, current_key_value: str) -> str:
     """Regenerate a project API key.
 

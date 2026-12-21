@@ -257,49 +257,87 @@ class TestGetProjectByIdService:
 class TestCreateProjectKeyService:
     """Tests for create_project_key_service."""
 
-    @patch("services.project_keys_service.insert_project_key")
-    async def test_happy_path(self, mock_insert):
-        """Verify that a project key is created successfully."""
+    @staticmethod
+    def _project():
+        Project = namedtuple("Project", ["id", "project_name", "organization_id"])
+        return Project(_project_id, "proj", uuid.uuid4())
+
+    @staticmethod
+    def _created_key(key_type="read"):
+        return {
+            "id": uuid.uuid4(),
+            "name": f"proj-{key_type}",
+            "key_type": key_type,
+            "scope": "scoped",
+            "status": "active",
+            "created_at": datetime(2026, 1, 1),
+        }
+
+    @patch("services.project_keys_service.create_api_key")
+    async def test_happy_path(self, mock_create):
+        """A scoped key is created for the project's organization and project."""
         from models.project_keys_models import ProjectKeyCreateRequest
-        from services.project_keys_service import (
-            create_project_key_service,
+        from services.project_keys_service import create_project_key_service
+
+        project = self._project()
+        actor = uuid.uuid4()
+        mock_create.return_value = ("a" * 64, self._created_key())
+
+        result = await create_project_key_service(
+            project, ProjectKeyCreateRequest(key_type="read"), actor
         )
-
-        mock_insert.return_value = "a" * 64
-
-        data = ProjectKeyCreateRequest(key_type="read")
-        result = await create_project_key_service(_project_id, data)
 
         assert result.api_key == "a" * 64
         assert result.project_id == _project_id
         assert result.key_type == "read"
-        mock_insert.assert_called_once_with(_project_id, "read")
+        assert result.scope == "scoped"
+        request, actor_id = mock_create.call_args[0]
+        assert request.name == "proj-read"
+        assert request.organization_id == project.organization_id
+        assert request.project_ids == [_project_id]
+        assert actor_id == actor
+
+    @patch("services.project_keys_service.create_api_key")
+    async def test_master_raises_400(self, mock_create):
+        """Master keys are refused."""
+        from models.project_keys_models import ProjectKeyCreateRequest
+        from services.project_keys_service import create_project_key_service
+
+        with pytest.raises(HTTPException) as exc_info:
+            await create_project_key_service(
+                self._project(), ProjectKeyCreateRequest(key_type="master"), uuid.uuid4()
+            )
+        assert exc_info.value.status_code == 400
+        mock_create.assert_not_called()
 
 
 class TestFetchProjectKeysByCategoryService:
     """Tests for fetch_project_keys_by_category_service."""
 
-    @patch("services.project_keys_service.fetch_project_keys_by_category")
+    @patch("services.project_keys_service.fetch_keys_reaching_project")
     async def test_happy_path(self, mock_fetch):
-        """Verify project keys retrieved by category."""
-        from services.project_keys_service import (
-            fetch_project_keys_by_category_service,
-        )
+        """Keys reaching the project are returned with name, scope and status."""
+        from services.project_keys_service import fetch_project_keys_by_category_service
 
-        mock_fetch.return_value = [_make_key_row()]
+        Row = namedtuple(
+            "Row", ["id", "api_key", "key_type", "name", "scope", "status", "created_at"]
+        )
+        mock_fetch.return_value = [
+            Row(uuid.uuid4(), "a" * 64, "read", "k", "legacy", "active", datetime(2026, 1, 1))
+        ]
 
         result = await fetch_project_keys_by_category_service(_project_id, "read")
 
         assert len(result) == 1
         assert result[0].api_key == "a" * 64
         assert result[0].key_type == "read"
+        assert result[0].scope == "legacy"
+        mock_fetch.assert_called_once_with(_project_id, "read")
 
-    @patch("services.project_keys_service.fetch_project_keys_by_category")
+    @patch("services.project_keys_service.fetch_keys_reaching_project")
     async def test_no_keys_returns_empty_list(self, mock_fetch):
-        """Verify an empty list is returned when no project keys exist."""
-        from services.project_keys_service import (
-            fetch_project_keys_by_category_service,
-        )
+        """Verify an empty list is returned when no key reaches the project."""
+        from services.project_keys_service import fetch_project_keys_by_category_service
 
         mock_fetch.return_value = []
 
@@ -311,96 +349,110 @@ class TestFetchProjectKeysByCategoryService:
 class TestRegenerateKeyService:
     """Tests for regenerate_key_service."""
 
-    @patch("services.project_keys_service.update_project_key")
+    @patch("services.project_keys_service.regenerate_api_key")
     @patch("services.project_keys_service.get_project_key_by_value")
-    async def test_happy_path(self, mock_get_key, mock_update):
-        """Verify that a project key is regenerated successfully."""
+    async def test_happy_path(self, mock_get_key, mock_regen):
+        """A legacy key found by value is regenerated with audit."""
         from models.project_keys_models import RegenerateKeyRequest
         from services.project_keys_service import regenerate_key_service
 
         existing = _make_key_row()
+        actor = uuid.uuid4()
         mock_get_key.return_value = existing
-        mock_update.return_value = "b" * 64
+        mock_regen.return_value = (
+            "b" * 64,
+            {
+                "id": existing.id,
+                "name": "legacy-read",
+                "key_type": "read",
+                "scope": "legacy",
+                "status": "active",
+                "created_at": datetime(2026, 1, 1),
+            },
+        )
 
-        data = RegenerateKeyRequest(key_value="a" * 64)
-        result = await regenerate_key_service(_project_id, data)
+        result = await regenerate_key_service(
+            _project_id, RegenerateKeyRequest(key_value="a" * 64), actor
+        )
 
         assert result.api_key == "b" * 64
         assert result.key_type == "read"
         mock_get_key.assert_called_once_with("a" * 64, _project_id)
-        mock_update.assert_called_once_with(existing.id, "a" * 64)
+        mock_regen.assert_called_once_with(existing.id, actor)
 
+    @patch("services.project_keys_service.regenerate_api_key")
     @patch("services.project_keys_service.get_project_key_by_value")
-    async def test_key_not_found_raises_404(self, mock_get_key):
-        """Verify regenerating a missing key raises 404."""
+    async def test_key_not_found_raises_404(self, mock_get_key, mock_regen):
+        """The lookup's 404 propagates and nothing is regenerated."""
         from models.project_keys_models import RegenerateKeyRequest
         from services.project_keys_service import regenerate_key_service
 
-        mock_get_key.return_value = None
-
-        data = RegenerateKeyRequest(key_value="a" * 64)
+        mock_get_key.side_effect = HTTPException(status_code=404, detail="Key not found")
 
         with pytest.raises(HTTPException) as exc_info:
-            await regenerate_key_service(_project_id, data)
+            await regenerate_key_service(
+                _project_id, RegenerateKeyRequest(key_value="a" * 64), uuid.uuid4()
+            )
         assert exc_info.value.status_code == 404
-        assert "Key not found" in exc_info.value.detail
+        mock_regen.assert_not_called()
 
 
 class TestDeleteKeysByCategoryService:
     """Tests for delete_keys_by_category_service."""
 
-    @patch("services.project_keys_service.delete_keys_by_category")
-    async def test_happy_path(self, mock_delete):
-        """Verify project keys deleted by category."""
-        from services.project_keys_service import (
-            delete_keys_by_category_service,
-        )
+    @patch("services.project_keys_service.delete_api_key")
+    @patch("services.project_keys_service.fetch_project_keys_by_category")
+    async def test_happy_path(self, mock_fetch, mock_delete):
+        """Only legacy keys of the project are deleted, each with audit."""
+        from services.project_keys_service import delete_keys_by_category_service
 
-        mock_delete.return_value = {"message": "Keys deleted"}
+        row = _make_key_row()
+        actor = uuid.uuid4()
+        mock_fetch.return_value = [row]
 
-        result = await delete_keys_by_category_service(_project_id, "read")
+        result = await delete_keys_by_category_service(_project_id, "read", actor)
 
-        assert result["message"] == "Keys deleted"
-        mock_delete.assert_called_once_with(_project_id, "read")
+        assert result["message"] == "Keys deleted successfully."
+        mock_fetch.assert_called_once_with(_project_id, "read")
+        mock_delete.assert_called_once_with(row.id, actor)
 
 
 class TestDeleteKeyByValueService:
     """Tests for delete_key_by_value_service."""
 
-    @patch("services.project_keys_service.delete_key_by_value")
+    @patch("services.project_keys_service.delete_api_key")
     @patch("services.project_keys_service.get_project_key_by_value")
     async def test_happy_path(self, mock_get_key, mock_delete):
-        """Verify project key deleted by value."""
+        """A legacy key found by value is deleted with audit."""
         from models.project_keys_models import DeleteKeyRequest
-        from services.project_keys_service import (
-            delete_key_by_value_service,
-        )
+        from services.project_keys_service import delete_key_by_value_service
 
         existing = _make_key_row()
+        actor = uuid.uuid4()
         mock_get_key.return_value = existing
 
-        data = DeleteKeyRequest(key_value="a" * 64)
-        result = await delete_key_by_value_service(_project_id, data)
-
-        assert result["message"] == "Key deleted successfully."
-        mock_delete.assert_called_once_with(existing.id)
-
-    @patch("services.project_keys_service.get_project_key_by_value")
-    async def test_key_not_found_raises_404(self, mock_get_key):
-        """Verify deleting missing key raises 404."""
-        from models.project_keys_models import DeleteKeyRequest
-        from services.project_keys_service import (
-            delete_key_by_value_service,
+        result = await delete_key_by_value_service(
+            _project_id, DeleteKeyRequest(key_value="a" * 64), actor
         )
 
-        mock_get_key.return_value = None
+        assert result["message"] == "Key deleted successfully."
+        mock_delete.assert_called_once_with(existing.id, actor)
 
-        data = DeleteKeyRequest(key_value="a" * 64)
+    @patch("services.project_keys_service.delete_api_key")
+    @patch("services.project_keys_service.get_project_key_by_value")
+    async def test_key_not_found_raises_404(self, mock_get_key, mock_delete):
+        """The lookup's 404 propagates and nothing is deleted."""
+        from models.project_keys_models import DeleteKeyRequest
+        from services.project_keys_service import delete_key_by_value_service
+
+        mock_get_key.side_effect = HTTPException(status_code=404, detail="Key not found")
 
         with pytest.raises(HTTPException) as exc_info:
-            await delete_key_by_value_service(_project_id, data)
+            await delete_key_by_value_service(
+                _project_id, DeleteKeyRequest(key_value="a" * 64), uuid.uuid4()
+            )
         assert exc_info.value.status_code == 404
-        assert "Key not found" in exc_info.value.detail
+        mock_delete.assert_not_called()
 
 
 # ===========================================================================

@@ -34,31 +34,45 @@ class BaseKeyModel(BaseModel):
 class ProjectKeyCreateRequest(BaseModel):
     """Request model for creating a new project API key.
 
+    Master keys are organization scoped and are rejected here; they are created
+    through /api/v1/api-keys.
+
     Attributes:
-        key_type: The type of key - 'read', 'write', or 'master'.
+        key_type: The type of key - 'read' or 'write' ('master' is rejected with 400).
+        name: Optional key name; defaults to '{project_name}-{key_type}'.
     """
 
     key_type: Literal["read", "write", "master"] = Field(
         ...,
-        description="The type of the key for the project. It can be 'read', 'write', or 'master'.",
+        description="The type of the key for the project: 'read' or 'write'. "
+        "Master keys are created via /api/v1/api-keys.",
         json_schema_extra={"examples": ["read"]},
     )
+    name: str | None = Field(None, min_length=1, description="Human readable key name.")
 
 
 class ProjectKeyResponse(BaseModel):
     """Response model for project API key information.
 
     Attributes:
-        api_key: The generated API key string.
+        api_key: The raw secret on create/regenerate, the stored hash when listing.
         project_id: The UUID of the associated project.
         key_type: The type of the key.
         created_at: ISO timestamp of key creation.
+        id: The key's UUID.
+        name: Human readable key name.
+        scope: 'legacy' (bound to the project) or 'scoped'.
+        status: 'active', 'revoked' or 'expired'.
     """
 
     api_key: str
     project_id: uuid.UUID
     key_type: str
     created_at: str
+    id: uuid.UUID | None = None
+    name: str | None = None
+    scope: Literal["legacy", "scoped"] | None = None
+    status: Literal["active", "revoked", "expired"] | None = None
 
 
 class DeleteKeyRequest(BaseModel):
