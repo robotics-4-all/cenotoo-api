@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query
 
 from dependencies import check_organization_exists, get_current_user_from_jwt, verify_superadmin
 from models.common import MessageResponse, PaginatedResponse
-from models.user_models import Username, UserRequest, UserRoleUpdateRequest
+from models.user_models import CurrentUserResponse, Username, UserRequest, UserRoleUpdateRequest
 from services.user_service import (
     create_user_service,
     delete_user_service,
@@ -20,15 +20,29 @@ from services.user_service import (
     update_user_role_service,
 )
 
-router = APIRouter(
-    tags=["Organization User Management"], dependencies=[Depends(check_organization_exists)]
+router = APIRouter(tags=["Organization User Management"])
+
+
+@router.get(
+    "/users/me",
+    response_model=CurrentUserResponse,
+    summary="Get current user",
+    description="Return the username, role and organization of the logged-in user.",
 )
+async def get_current_user(current_user: Any = Depends(get_current_user_from_jwt)):
+    """Return the identity and role of the logged-in user."""
+    return CurrentUserResponse(
+        username=current_user.username,
+        role=current_user.role or "member",
+        organization_id=current_user.organization_id,
+    )
 
 
 @router.post(
     "/organizations/{organization_id}/users",
     summary="Create user",
     description="Create a new user in an organization. Requires superadmin privileges.",
+    dependencies=[Depends(check_organization_exists)],
 )
 async def create_user(
     organization_id: uuid.UUID,
@@ -54,6 +68,7 @@ async def create_user(
     description=(
         "List all users in an organization with pagination. Requires superadmin privileges."
     ),
+    dependencies=[Depends(check_organization_exists)],
 )
 async def get_all_users(
     organization_id: uuid.UUID,
@@ -76,6 +91,7 @@ async def get_all_users(
         "Update a user's password. Superadmins can update any user; "
         "regular users can only update their own."
     ),
+    dependencies=[Depends(check_organization_exists)],
 )
 async def update_user_password(
     organization_id: uuid.UUID,
@@ -100,6 +116,7 @@ async def update_user_password(
     response_model=MessageResponse,
     summary="Update user role",
     description="Update a user's role within an organization. Requires superadmin privileges.",
+    dependencies=[Depends(check_organization_exists)],
 )
 async def update_user_role(
     organization_id: uuid.UUID,
@@ -117,6 +134,7 @@ async def update_user_role(
         "Delete a user from an organization. Superadmins can delete any user; "
         "regular users can only delete themselves."
     ),
+    dependencies=[Depends(check_organization_exists)],
 )
 async def delete_user(
     organization_id: uuid.UUID,

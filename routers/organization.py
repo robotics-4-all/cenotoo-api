@@ -1,9 +1,12 @@
 """Organization management endpoints."""
 
-from fastapi import APIRouter, Depends
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from dependencies import (
     check_organization_exists,
+    get_current_user_from_jwt,
     get_organization_id,
     verify_superadmin,
     verify_user_belongs_to_organization,
@@ -71,7 +74,19 @@ async def update_organization(data: OrganizationUpdateRequest):
     tags=[TAG],
     dependencies=[Depends(verify_superadmin)],
 )
-async def delete_organization():
-    """Delete the current organization and its Cassandra keyspace."""
-    organization = check_organization_exists(get_organization_id())
+async def delete_organization(
+    current_user: Any = Depends(get_current_user_from_jwt),
+):
+    """Delete the current organization and its Cassandra keyspace.
+
+    Raises:
+        HTTPException: 409 if the organization is the caller's own, which would orphan them.
+    """
+    organization_id = get_organization_id()
+    if organization_id == current_user.organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You cannot delete your own organization.",
+        )
+    organization = check_organization_exists(organization_id)
     return await delete_organization_service(organization)

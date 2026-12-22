@@ -1,7 +1,9 @@
 import uuid
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 
 class TestUserEndpoints:
@@ -128,3 +130,58 @@ class TestUserEndpoints:
             json={},
         )
         assert response.status_code == 422
+
+
+class TestGetCurrentUser:
+    """GET /users/me returns the identity and role of the logged-in user."""
+
+    @pytest.fixture()
+    def raw_client(self):
+        """A client with the real authentication dependencies."""
+        from main import app
+
+        assert not app.dependency_overrides
+        return TestClient(app)
+
+    @pytest.mark.parametrize(
+        ("db_role", "expected_role"),
+        [
+            ("member", "member"),
+            ("admin", "admin"),
+            ("superadmin", "superadmin"),
+            (None, "member"),
+        ],
+    )
+    def test_returns_username_role_and_organization(
+        self, raw_client, auth_headers, test_user, db_role, expected_role
+    ):
+        """Verify the role is returned, and a NULL role counts as member."""
+        with patch(
+            "dependencies.get_user_by_username", return_value=test_user._replace(role=db_role)
+        ):
+            response = raw_client.get("/api/v1/users/me", headers=auth_headers)
+        assert response.status_code == 200
+        assert response.json() == {
+            "username": test_user.username,
+            "role": expected_role,
+            "organization_id": str(test_user.organization_id),
+        }
+
+    def test_superadmin_without_organization(self, raw_client, auth_headers, test_user):
+        """Verify a superadmin not bound to an organization is still returned."""
+        with patch(
+            "dependencies.get_user_by_username",
+            return_value=test_user._replace(role="superadmin", organization_id=None),
+        ):
+            response = raw_client.get("/api/v1/users/me", headers=auth_headers)
+        assert response.status_code == 200
+        assert response.json() == {
+            "username": test_user.username,
+            "role": "superadmin",
+            "organization_id": None,
+        }
+
+    def test_without_token_returns_401(self, raw_client):
+        """Verify an anonymous caller is rejected."""
+        response = raw_client.get("/api/v1/users/me")
+        assert response.status_code == 401

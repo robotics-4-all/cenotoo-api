@@ -169,3 +169,7 @@ cython_debug/
 .pydevproject
 .settings/
 .github/workflows/cicd.yml
+
+.matrixx/
+graphify-out/
+local-dev/

@@ -1,6 +1,10 @@
+import uuid
 from collections import namedtuple
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
 
 
 class TestOrganizationEndpoints:
@@ -52,3 +56,50 @@ class TestOrganizationEndpoints:
                 json={"description": "Updated desc", "tags": ["updated"]},
             )
         assert response.status_code == 200
+
+
+class TestDeleteOrganization:
+    """DELETE /organization must not let a superadmin delete their own organization."""
+
+    @pytest.fixture()
+    def raw_client(self):
+        """A client with the real authentication dependencies."""
+        from main import app
+
+        assert not app.dependency_overrides
+        return TestClient(app)
+
+    def _delete(self, client, headers):
+        with patch(
+            "routers.organization.delete_organization_service", new_callable=AsyncMock
+        ) as mock_svc:
+            mock_svc.return_value = {"message": "deleted"}
+            response = client.delete("/api/v1/organization", headers=headers)
+        return response, mock_svc
+
+    def test_own_organization_returns_409(self, raw_client, auth_headers, test_user):
+        """Verify deleting the caller's own organization is refused."""
+        with (
+            patch("dependencies.get_user_by_username", return_value=test_user),
+            patch(
+                "routers.organization.get_organization_id",
+                return_value=test_user.organization_id,
+            ),
+        ):
+            response, mock_svc = self._delete(raw_client, auth_headers)
+        assert response.status_code == 409
+        assert "own organization" in response.json()["detail"]
+        mock_svc.assert_not_called()
+
+    def test_other_organization_is_deleted(self, raw_client, auth_headers, test_user):
+        """Verify a superadmin can still delete another organization."""
+        OrgRow = namedtuple("OrgRow", ["id", "organization_name"])
+        other = OrgRow(id=uuid.uuid4(), organization_name="other_org")
+        with (
+            patch("dependencies.get_user_by_username", return_value=test_user),
+            patch("routers.organization.get_organization_id", return_value=other.id),
+            patch("routers.organization.check_organization_exists", return_value=other),
+        ):
+            response, mock_svc = self._delete(raw_client, auth_headers)
+        assert response.status_code == 200
+        mock_svc.assert_awaited_once_with(other)
