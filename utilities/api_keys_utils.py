@@ -12,6 +12,7 @@ import uuid
 
 import psycopg2.extras
 from fastapi import HTTPException, status
+from psycopg2 import sql
 
 from utilities.postgres_connector import get_pg_conn, release_pg_conn
 from utilities.project_keys_utils import hash_api_key
@@ -87,7 +88,8 @@ def _key_from_row(row) -> dict:
 
 def _fetch_key(cur, key_id: uuid.UUID) -> dict:
     """Return one key as a dict, or raise 404."""
-    cur.execute(f"SELECT * FROM ({KEY_VIEW_QUERY}) v WHERE v.id = %s", (key_id,))
+    query = sql.SQL("SELECT * FROM ({}) v WHERE v.id = %s").format(sql.SQL(KEY_VIEW_QUERY))
+    cur.execute(query, (key_id,))
     row = cur.fetchone()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found")
@@ -213,8 +215,14 @@ def list_api_keys(
         params.append(key_status)
     if not include_legacy:
         conditions.append("v.scope = 'scoped'")
-    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
-    query = f"SELECT * FROM ({KEY_VIEW_QUERY}) v {where} ORDER BY v.created_at DESC, v.id"
+    where = (
+        sql.SQL("WHERE ") + sql.SQL(" AND ").join(sql.SQL(c) for c in conditions)
+        if conditions
+        else sql.SQL("")
+    )
+    query = sql.SQL("SELECT * FROM ({}) v {} ORDER BY v.created_at DESC, v.id").format(
+        sql.SQL(KEY_VIEW_QUERY), where
+    )
 
     def work(cur):
         cur.execute(query, tuple(params))

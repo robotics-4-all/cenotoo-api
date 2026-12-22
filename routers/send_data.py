@@ -57,7 +57,6 @@ def convert_simple_schema_to_jsonschema(simple_schema: dict[str, str]) -> dict:
             property_def["pattern"] = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z?$"
 
         properties[field_name] = property_def
-        required_fields.append(field_name)
 
     return {
         "type": "object",
@@ -117,17 +116,9 @@ def validate_message_against_simple_schema(
     """
     errors = []
 
-    # Check for required fields (excluding auto-generated ones)
+    # Check for extra fields (omitted schema fields default to NULL in Cassandra)
     auto_generated_fields = {"key", "timestamp", "day"}
-    required_fields = set(simple_schema.keys()) - auto_generated_fields
     message_fields = set(message.keys()) - auto_generated_fields
-
-    # Check for missing required fields
-    missing_fields = required_fields - message_fields
-    if missing_fields:
-        errors.append(f"Missing required fields: {', '.join(missing_fields)}")
-
-    # Check for extra fields
     extra_fields = message_fields - set(simple_schema.keys())
     if extra_fields:
         errors.append(f"Extra fields not allowed: {', '.join(extra_fields)}")

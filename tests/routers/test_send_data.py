@@ -15,10 +15,10 @@ class TestConvertSimpleSchemaToJsonSchema:
     """Tests for convert_simple_schema_to_jsonschema function."""
 
     def test_text_field(self):
-        """Verify text field converts to string type."""
+        """Verify text field converts to string type and is optional."""
         result = convert_simple_schema_to_jsonschema({"name": "text"})
         assert result["properties"]["name"]["type"] == "string"
-        assert "name" in result["required"]
+        assert result["required"] == []
 
     def test_int_field(self):
         """Verify int field converts to integer type."""
@@ -71,12 +71,19 @@ class TestValidateMessageAgainstSimpleSchema:
         assert is_valid is True
         assert errors == ""
 
-    def test_missing_required_field(self):
-        """Verify missing required field fails validation."""
+    def test_missing_fields_allowed(self):
+        """Verify partial messages with omitted schema fields pass validation."""
         msg = {"temperature": 25.0}
         is_valid, errors = validate_message_against_simple_schema(msg, self.SCHEMA)
+        assert is_valid is True
+        assert errors == ""
+
+    def test_missing_fields_with_extra_field_still_rejected(self):
+        """Verify extra unknown fields are still rejected when other fields are omitted."""
+        msg = {"temperature": 25.0, "unknown": 123}
+        is_valid, errors = validate_message_against_simple_schema(msg, self.SCHEMA)
         assert is_valid is False
-        assert "Missing required fields" in errors
+        assert "Extra fields" in errors
 
     def test_extra_field(self):
         """Verify extra field fails validation."""
