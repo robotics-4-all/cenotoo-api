@@ -69,7 +69,10 @@ def _in_transaction(work):
         raise
     except Exception as e:
         conn.rollback()
-        logging.error("API key operation failed: %s", e)
+        logging.error(
+            "API key operation failed: %s (pgcode=%s)", type(e).__name__, getattr(e, "pgcode", None)
+        )
+        logging.debug("API key operation error detail", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="API key operation failed",
@@ -265,7 +268,8 @@ def create_api_key(request, actor_id: uuid.UUID) -> tuple[str, dict]:
                 "project_ids": [str(p) for p in project_ids],
             }
         cur.execute(
-            "INSERT INTO api_keys (api_key, key_type, name, organization_id, created_by, expires_at) "
+            "INSERT INTO api_keys "
+            "(api_key, key_type, name, organization_id, created_by, expires_at) "
             "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
             (
                 hash_api_key(secret),
