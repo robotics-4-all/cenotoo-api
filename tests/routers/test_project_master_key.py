@@ -5,7 +5,7 @@ real resolve_api_key_principal / validate_api_key code runs against it.
 The deployment organization is ORG_A. POST /projects keeps its existing
 200 status for every caller.
 """
-# pylint: disable=redefined-outer-name
+# pylint: disable=redefined-outer-name,import-outside-toplevel
 
 import asyncio
 import uuid

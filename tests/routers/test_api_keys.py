@@ -1,5 +1,5 @@
 """Tests for routers/api_keys.py — superadmin API key management endpoints."""
-# pylint: disable=redefined-outer-name
+# pylint: disable=redefined-outer-name,import-outside-toplevel
 
 import uuid
 from collections import namedtuple

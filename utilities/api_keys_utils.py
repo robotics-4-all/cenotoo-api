@@ -12,12 +12,12 @@ import uuid
 
 import psycopg2.extras
 from fastapi import HTTPException, status
-from psycopg2 import sql
 
 from utilities.postgres_connector import get_pg_conn, release_pg_conn
 from utilities.project_keys_utils import hash_api_key
 
 KEY_VIEW_QUERY = """
+    SELECT * FROM (
     SELECT k.id, k.name, k.key_type,
            CASE WHEN k.project_id IS NOT NULL THEN 'legacy' ELSE 'scoped' END AS scope,
            k.organization_id,
@@ -39,6 +39,13 @@ KEY_VIEW_QUERY = """
                ELSE 'active'
            END AS status
     FROM api_keys k
+    ) v
+    WHERE (%s::uuid IS NULL OR v.id = %s::uuid)
+      AND (%s::text IS NULL OR %s::text = ANY(v.organization_ids))
+      AND (%s::text IS NULL OR v.key_type = %s::text)
+      AND (%s::text = 'all' OR v.status = %s::text)
+      AND (%s::boolean OR v.scope = 'scoped')
+    ORDER BY v.created_at DESC, v.id
 """
 
 LOCK_KEY_QUERY = """
@@ -70,7 +77,9 @@ def _in_transaction(work):
     except Exception as e:
         conn.rollback()
         logging.error(
-            "API key operation failed: %s (pgcode=%s)", type(e).__name__, getattr(e, "pgcode", None)
+            "Key management operation failed (%s, pgcode=%s)",
+            type(e).__name__,
+            getattr(e, "pgcode", None),
         )
         logging.debug("API key operation error detail", exc_info=True)
         raise HTTPException(
@@ -79,6 +88,28 @@ def _in_transaction(work):
         ) from e
     finally:
         release_pg_conn(conn)
+
+
+def _key_view_params(
+    key_id: uuid.UUID | None = None,
+    organization_id: uuid.UUID | None = None,
+    key_type: str | None = None,
+    key_status: str = "all",
+    include_legacy: bool = True,
+) -> tuple:
+    """Build the bind parameters for KEY_VIEW_QUERY; ``None`` disables a filter."""
+    organization = str(organization_id) if organization_id is not None else None
+    return (
+        key_id,
+        key_id,
+        organization,
+        organization,
+        key_type,
+        key_type,
+        key_status,
+        key_status,
+        include_legacy,
+    )
 
 
 def _key_from_row(row) -> dict:
@@ -91,8 +122,7 @@ def _key_from_row(row) -> dict:
 
 def _fetch_key(cur, key_id: uuid.UUID) -> dict:
     """Return one key as a dict, or raise 404."""
-    query = sql.SQL("SELECT * FROM ({}) v WHERE v.id = %s").format(sql.SQL(KEY_VIEW_QUERY))
-    cur.execute(query, (key_id,))
+    cur.execute(KEY_VIEW_QUERY, _key_view_params(key_id=key_id))
     row = cur.fetchone()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found")
@@ -205,30 +235,15 @@ def list_api_keys(
     Returns:
         List of ApiKeyOut-shaped dicts.
     """
-    conditions = []
-    params = []
-    if organization_id is not None:
-        conditions.append("%s = ANY(v.organization_ids)")
-        params.append(str(organization_id))
-    if key_type is not None:
-        conditions.append("v.key_type = %s")
-        params.append(key_type)
-    if key_status != "all":
-        conditions.append("v.status = %s")
-        params.append(key_status)
-    if not include_legacy:
-        conditions.append("v.scope = 'scoped'")
-    where = (
-        sql.SQL("WHERE ") + sql.SQL(" AND ").join(sql.SQL(c) for c in conditions)
-        if conditions
-        else sql.SQL("")
-    )
-    query = sql.SQL("SELECT * FROM ({}) v {} ORDER BY v.created_at DESC, v.id").format(
-        sql.SQL(KEY_VIEW_QUERY), where
+    params = _key_view_params(
+        organization_id=organization_id,
+        key_type=key_type,
+        key_status=key_status,
+        include_legacy=include_legacy,
     )
 
     def work(cur):
-        cur.execute(query, tuple(params))
+        cur.execute(KEY_VIEW_QUERY, params)
         return [_key_from_row(row) for row in cur.fetchall()]
 
     return _in_transaction(work)
@@ -256,7 +271,10 @@ def create_api_key(request, actor_id: uuid.UUID) -> tuple[str, dict]:
             organization_ids = _unique(request.organization_ids)
             _require_organizations(cur, organization_ids)
             key_organization_id = None
-            details = {"key_type": "master", "organization_ids": [str(o) for o in organization_ids]}
+            details = {
+                "key_type": "master",
+                "organization_ids": [str(o) for o in organization_ids],
+            }
         else:
             project_ids = _unique(request.project_ids)
             _require_organizations(cur, [request.organization_id])

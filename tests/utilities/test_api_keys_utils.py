@@ -5,7 +5,7 @@ scripted cursor. The integration class runs every mutation against a real
 PostgreSQL with migrations 0001 + 0002 applied and checks the results through
 ``cenotoo_key_authorize``; it is skipped unless ``INTEGRATION_PG_HOST`` is set.
 """
-# pylint: disable=redefined-outer-name,unused-import
+# pylint: disable=redefined-outer-name,unused-import,too-few-public-methods,import-outside-toplevel
 
 import uuid
 from collections import namedtuple

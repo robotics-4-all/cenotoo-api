@@ -5,7 +5,7 @@ mimics ``cenotoo_key_authorize`` / ``cenotoo_key_principal``. The integration
 class runs the same scenarios against a real PostgreSQL with migrations 0001
 and 0002 applied; it is skipped unless ``INTEGRATION_PG_HOST`` is set.
 """
-# pylint: disable=redefined-outer-name
+# pylint: disable=redefined-outer-name,too-few-public-methods,too-many-arguments,too-many-locals
 
 import hashlib
 import os

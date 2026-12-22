@@ -1,5 +1,5 @@
 """Tests for the reworked /projects/{id}/keys endpoints (scoped keys, superadmin only)."""
-# pylint: disable=redefined-outer-name
+# pylint: disable=redefined-outer-name,import-outside-toplevel
 
 import uuid
 from collections import namedtuple
