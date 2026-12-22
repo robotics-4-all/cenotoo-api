@@ -180,6 +180,20 @@ class TestGetCurrentUser:
             "organization_id": str(test_user.organization_id),
         }
 
+    def test_superadmin_without_organization(self, raw_client, auth_headers, test_user):
+        """Verify a superadmin not bound to an organization is still returned."""
+        with patch(
+            "dependencies.get_user_by_username",
+            return_value=test_user._replace(role="superadmin", organization_id=None),
+        ):
+            response = raw_client.get("/api/v1/users/me", headers=auth_headers)
+        assert response.status_code == 200
+        assert response.json() == {
+            "username": test_user.username,
+            "role": "superadmin",
+            "organization_id": None,
+        }
+
     def test_without_token_returns_401(self, raw_client):
         """Verify an anonymous caller is rejected."""
         response = raw_client.get("/api/v1/users/me")

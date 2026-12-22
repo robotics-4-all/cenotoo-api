@@ -24,7 +24,7 @@ def hash_api_key(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def insert_project_key(project_id: uuid.UUID, key_type: str) -> tuple[uuid.UUID, str]:
+def insert_project_key(project_id: uuid.UUID, key_type: str) -> str:
     """Create and insert a new project API key.
 
     Args:
@@ -32,7 +32,7 @@ def insert_project_key(project_id: uuid.UUID, key_type: str) -> tuple[uuid.UUID,
         key_type: Type of the key (read/write/master).
 
     Returns:
-        The key record UUID and the generated API key string.
+        The generated API key string.
 
     Raises:
         HTTPException: If key creation fails.
@@ -47,7 +47,7 @@ def insert_project_key(project_id: uuid.UUID, key_type: str) -> tuple[uuid.UUID,
             (key_id, hash_api_key(key_value), key_type, project_id),
         )
 
-        return key_id, key_value
+        return key_value
     except Exception as e:
         logging.error("Error inserting project key: %s", e)
         raise HTTPException(
@@ -89,11 +89,75 @@ def fetch_project_keys_by_category(project_id: uuid.UUID, key_category: str):
     return keys
 
 
-def update_project_key(key_id: uuid.UUID) -> str:
+# Keys reaching a project, mirroring the reach rules of cenotoo_key_authorize:
+# legacy keys bound to the project, scoped master keys granted the project's
+# organization, and scoped read/write keys of that organization granted the project.
+KEYS_REACHING_PROJECT_QUERY = """
+    SELECT k.id, k.api_key, k.key_type, k.name, k.created_at,
+           CASE WHEN k.project_id IS NOT NULL THEN 'legacy' ELSE 'scoped' END AS scope,
+           CASE
+               WHEN k.revoked_at IS NOT NULL THEN 'revoked'
+               WHEN k.expires_at IS NOT NULL AND k.expires_at <= now() THEN 'expired'
+               ELSE 'active'
+           END AS status
+    FROM api_keys k
+    JOIN project p ON p.id = %s
+    WHERE (
+        k.project_id = p.id
+        OR (
+            k.project_id IS NULL AND k.key_type = 'master'
+            AND EXISTS (
+                SELECT 1 FROM api_key_organizations g
+                WHERE g.api_key_id = k.id AND g.organization_id = p.organization_id
+            )
+        )
+        OR (
+            k.project_id IS NULL AND k.key_type IN ('read', 'write')
+            AND k.organization_id = p.organization_id
+            AND EXISTS (
+                SELECT 1 FROM api_key_projects g
+                WHERE g.api_key_id = k.id AND g.project_id = p.id
+            )
+        )
+    )
+"""
+
+
+def fetch_keys_reaching_project(project_id: uuid.UUID, key_category: str):
+    """Retrieve legacy and scoped API keys that reach a project.
+
+    Args:
+        project_id: UUID of the project.
+        key_category: Category of keys to fetch ('all', 'read', 'write', 'master').
+
+    Returns:
+        List of key records with id, api_key (hash), key_type, name, created_at,
+        scope ('legacy' or 'scoped') and status ('active', 'revoked' or 'expired').
+
+    Raises:
+        HTTPException: If the query fails.
+    """
+    query = KEYS_REACHING_PROJECT_QUERY
+    params: tuple = (project_id,)
+    if key_category != "all":
+        query += " AND k.key_type = %s"
+        params = (project_id, key_category)
+    query += " ORDER BY k.created_at, k.id"
+    try:
+        return pg_fetchall(query, params)
+    except Exception as e:
+        logging.error("Error fetching keys reaching project: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to fetch project keys"
+        ) from e
+
+
+def update_project_key(key_id: uuid.UUID, current_key_value: str) -> str:
     """Regenerate a project API key.
 
     Args:
         key_id: UUID of the key to regenerate.
+        current_key_value: Current key value for reference.
 
     Returns:
         The newly generated API key string.
@@ -101,6 +165,7 @@ def update_project_key(key_id: uuid.UUID) -> str:
     Raises:
         HTTPException: If key update fails.
     """
+    del current_key_value
     try:
         new_key_value = generate_key()
 
@@ -129,11 +194,11 @@ def delete_keys_by_category(project_id: uuid.UUID, key_category: str):
     """
     removing_keys = fetch_project_keys_by_category(project_id, key_category)
     for key in removing_keys:
-        delete_key_by_id(key.id)
+        delete_key_by_value(key.id)
     return {"message": "Keys deleted successfully."}
 
 
-def delete_key_by_id(key_id: uuid.UUID):
+def delete_key_by_value(key_id: uuid.UUID):
     """Delete a specific project API key by its ID.
 
     Args:
@@ -145,7 +210,7 @@ def delete_key_by_id(key_id: uuid.UUID):
     try:
         pg_execute("DELETE FROM api_keys WHERE id=%s", (key_id,))
     except Exception as e:
-        logging.error("Error deleting key by id: %s", e)
+        logging.error("Error deleting key by value: %s", e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to delete project key"
         ) from e
@@ -176,35 +241,6 @@ def get_project_key_by_value(key_value: str, project_id: uuid.UUID):
         )
     except Exception as e:
         logging.error("Error retrieving project key by value: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to fetch project key"
-        ) from e
-    if not key:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Key not found")
-    return key
-
-
-def get_project_key_by_id(key_id: uuid.UUID, project_id: uuid.UUID):
-    """Retrieve a project API key by its record ID.
-
-    Args:
-        key_id: UUID of the key record.
-        project_id: UUID of the project.
-
-    Returns:
-        API key record from database.
-
-    Raises:
-        HTTPException: If key not found or query fails.
-    """
-    try:
-        key = pg_fetchone(
-            "SELECT id, api_key, key_type, project_id, created_at "
-            "FROM api_keys WHERE id=%s AND project_id=%s LIMIT 1",
-            (key_id, project_id),
-        )
-    except Exception as e:
-        logging.error("Error retrieving project key by id: %s", e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to fetch project key"
         ) from e

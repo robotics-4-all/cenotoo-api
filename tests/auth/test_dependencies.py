@@ -8,6 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from dependencies import (
+    KeyPrincipal,
     check_api_key,
     validate_api_key,
     verify_superadmin,
@@ -53,16 +54,22 @@ class TestValidateApiKey:
             validate_api_key("", uuid.uuid4())
         assert exc_info.value.status_code == 401
 
-    def test_valid_key_returns_tuple(self, mock_cassandra_session):
-        """Verify that validating a valid API key returns a tuple of key type and project ID."""
+    def test_valid_key_returns_principal(self, mock_cassandra_session):
+        """Verify that validating a valid API key returns its KeyPrincipal."""
         del mock_cassandra_session  # keys live in Postgres since the metadata migration
         pid = uuid.uuid4()
-        KeyRow = namedtuple("KeyRow", ["key_type", "project_id"])
-        with patch(
-            "dependencies.pg_fetchone", return_value=KeyRow(key_type="master", project_id=pid)
+        org_id = uuid.uuid4()
+        key_id = uuid.uuid4()
+        KeyRow = namedtuple("KeyRow", ["key_id", "key_type", "scope", "organization_id"])
+        with (
+            patch(
+                "dependencies.pg_fetchone",
+                return_value=KeyRow(key_id, "master", "legacy", org_id),
+            ),
+            patch("dependencies.pg_execute", return_value=[]),
         ):
             result = validate_api_key("valid-key-hex", pid)
-        assert result == ("master", pid)
+        assert result == KeyPrincipal(key_id, "master", "legacy", [org_id], pid)
 
     def test_key_not_found_raises(self, mock_cassandra_session):
         """Verify that validating a non-existent API key raises an HTTPException."""
@@ -72,7 +79,7 @@ class TestValidateApiKey:
             pytest.raises(HTTPException) as exc_info,
         ):
             validate_api_key("nonexistent", uuid.uuid4())
-        assert exc_info.value.status_code == 403
+        assert exc_info.value.status_code == 401
 
     def test_db_exception_raises_403(self, mock_cassandra_session):
         """Verify that a database exception during API key validation raises a 403 HTTPException."""
