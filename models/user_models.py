@@ -49,9 +49,9 @@ class CurrentUserResponse(BaseModel):
     Attributes:
         username: The user's unique username.
         role: The user's role. A missing role counts as 'member'.
-        organization_id: The organization the user belongs to.
+        organization_id: The organization the user belongs to, if any.
     """
 
     username: str
     role: Role
-    organization_id: uuid.UUID
+    organization_id: uuid.UUID | None = None

@@ -170,6 +170,7 @@ cython_debug/
 .settings/
 .github/workflows/cicd.yml
 
+.matrixx/
 # graphify knowledge graph output
 graphify-out/
 

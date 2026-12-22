@@ -125,6 +125,7 @@ All configuration is via environment variables. See `.env.example` for the full 
 | `CASSANDRA_PORT` | no | Cassandra port (default: `9042`) |
 | `CASSANDRA_USERNAME` | no | Cassandra username (empty = no auth) |
 | `CASSANDRA_PASSWORD` | no | Cassandra password |
+| `ORGANIZATION_ID` | no | Organization UUID |
 | `RATE_LIMIT_DEFAULT` | no | Global rate limit (default: `120/minute`) |
 | `RATE_LIMIT_AUTH` | no | Auth endpoint rate limit (default: `10/minute`) |
 | `OTLP_ENDPOINT` | no | OpenTelemetry exporter (empty = disabled) |
@@ -179,6 +180,7 @@ Ensure the API and its infrastructure services (Cassandra, Kafka) are running an
 |----------|---------|
 | `ADMIN_USERNAME` | Admin account for initial authentication |
 | `ADMIN_PASSWORD` | Admin account password |
+| `ORGANIZATION_ID` | UUID identifying the organization |
 | `JWT_SECRET_KEY` | Secret for signing JWT tokens (must not be default in production) |
 | `API_KEY_SECRET` | Secret for API key generation (must not be default in production) |
 
@@ -232,7 +234,7 @@ curl -X PUT "$BASE_URL/api/v1/organization" \
 
 ### Step 3 — Create Users
 
-Create users within the organization (requires admin privileges):
+Create users within the organization (requires superadmin privileges):
 
 ```bash
 curl -X POST "$BASE_URL/api/v1/organizations/<org_id>/users" \
@@ -243,14 +245,6 @@ curl -X POST "$BASE_URL/api/v1/organizations/<org_id>/users" \
     "password": "SecurePass1!"
   }'
 ```
-
-The optional `role` is one of:
-
-| Role | Rights |
-|---|---|
-| `member` (default) | Use the projects assigned to them |
-| `admin` | Use all projects, create and delete projects, manage users, and assign projects, in their own organization only |
-| `superadmin` | Manage everything in every organization. Only superadmins can grant this role or change its users |
 
 Password requirements: minimum 8 characters, at least one uppercase letter, one lowercase letter, one digit, and one special character.
 
@@ -269,24 +263,17 @@ curl -X POST "$BASE_URL/api/v1/projects" \
   }'
 ```
 
-Creating a project requires admin privileges. Superadmins can add `?organization_id=<org_id>` to create it in another organization.
-
-Members see only the projects assigned to them, and a new member has none. Admins assign the project with:
-
-```bash
-curl -X PUT "$BASE_URL/api/v1/organizations/<org_id>/users/operator1/projects/<project_id>" \
-  -H "Authorization: Bearer <token>"
-```
-
 Response includes the `id` (UUID) of the created project, used in subsequent steps.
 
 ### Step 5 — Generate API Keys
 
-Create API keys for programmatic access. Key types are `read`, `write`, or `master`:
+Only a **superadmin** can create or manage API keys. Org admins and members get `403` on every key endpoint. The raw key is returned once, on create and regenerate. Only its SHA-256 hash is stored, so save it right away.
+
+The quickest path is a per-project key:
 
 ```bash
 curl -X POST "$BASE_URL/api/v1/projects/<project_id>/keys" \
-  -H "Authorization: Bearer <token>" \
+  -H "Authorization: Bearer <superadmin_token>" \
   -H "Content-Type: application/json" \
   -d '{"key_type": "write"}'
 ```
@@ -295,23 +282,99 @@ Response:
 
 ```json
 {
-  "id": "<key_id>",
-  "api_key": "<64-char-hex-key>",
+  "api_key": "<raw-key-shown-once>",
   "project_id": "<project_id>",
-  "key_type": "write",
-  "created_at": "<timestamp>"
+  "key_type": "write"
 }
 ```
 
-The raw `api_key` is returned only when a key is created or regenerated. Store it immediately. `GET /projects/<project_id>/keys` returns metadata only (`id`, `project_id`, `key_type`, `created_at`); the API never returns the stored hash. Regenerate and delete by `key_id` with `PUT /projects/<project_id>/keys/<key_id>/regenerate` and `DELETE /projects/<project_id>/keys/<key_id>`.
+`/projects/{id}/keys` only mints `read` and `write` keys. They're created as scoped keys named `{project_name}-{key_type}` (pass `name` to override). Asking for `master` returns `400`: use `/api-keys` instead.
 
-API keys can be used for authentication via the `X-API-Key` header as an alternative to JWT tokens. Access levels:
+Keys authenticate through the `X-API-Key` header, as an alternative to JWT tokens. Access levels:
 
 | Key Type | Permissions |
 |----------|-------------|
 | `read` | Read data from collections |
 | `write` | Read and write data to collections |
 | `master` | Full access including collection management |
+
+## API Key Model
+
+There are two kinds of keys. Both work side by side.
+
+| | Legacy | Scoped |
+|---|---|---|
+| Bound to | One project (`project_id`) | Organizations (master) or one organization plus a set of projects (read/write) |
+| Created by | Before the scoped model existed | `/api/v1/api-keys`, `/projects/{id}/keys` |
+| Managed via | Revoke, delete, or convert | Full CRUD, grants, regenerate, revoke |
+| Master type | Yes | Yes |
+
+Legacy keys keep authenticating exactly as before until you revoke or delete them. Nothing is removed by the migration.
+
+Scoped key types:
+
+- **Master**: granted one or more organizations (at least one). Acts as a master key on every project in those orgs, and can create, list, update and delete projects there. It can't manage keys, users, or organizations.
+- **Read / Write**: belong to one organization and are granted a set of projects, all in that organization (enforced in the API with a `400` and in the database with a trigger). A key can't mix read and write: pick the type per key.
+
+Grant changes, revocation and expiry take effect on the next request. Nothing is cached. The API, MQTT auth and the CoAP bridge all call the same SQL function, `cenotoo_key_authorize`, so they agree. Every key mutation writes an `api_key_audit` row in the same transaction.
+
+### `/api/v1/api-keys` endpoints
+
+Every endpoint below requires a superadmin JWT.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api-keys` | List keys. Filters: `organization_id`, `key_type`, `status` (`active`, `revoked`, `expired`, `all`), `include_legacy` |
+| `POST` | `/api-keys` | Create a key. Returns the raw `api_key` once |
+| `GET` | `/api-keys/{key_id}` | Get one key |
+| `PATCH` | `/api-keys/{key_id}` | Change `name` or `expires_at` (`null` clears it). Type and organization are immutable |
+| `PUT` | `/api-keys/{key_id}/organizations` | Replace the organization grants (master only) |
+| `POST` / `DELETE` | `/api-keys/{key_id}/organizations/{org_id}` | Add or remove one organization grant (idempotent) |
+| `PUT` | `/api-keys/{key_id}/projects` | Replace the project grants (read/write only, projects must be in the key's org) |
+| `POST` / `DELETE` | `/api-keys/{key_id}/projects/{project_id}` | Add or remove one project grant (idempotent) |
+| `POST` | `/api-keys/{key_id}/regenerate` | New secret, same id and grants. `409` if revoked |
+| `POST` | `/api-keys/{key_id}/revoke` | Set `revoked_at` (idempotent) |
+| `DELETE` | `/api-keys/{key_id}` | Hard delete, legacy keys too |
+| `POST` | `/api-keys/{key_id}/convert` | Turn a legacy read/write key into a scoped one. Legacy master returns `400` |
+| `GET` | `/api-keys/{key_id}/audit` | Audit trail, newest first |
+
+Create a master key for two organizations:
+
+```bash
+curl -X POST "$BASE_URL/api/v1/api-keys" \
+  -H "Authorization: Bearer <superadmin_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "ops-master", "key_type": "master", "organization_ids": ["<org_id_1>", "<org_id_2>"]}'
+```
+
+Create a read key for two projects in one organization, expiring at a set time:
+
+```bash
+curl -X POST "$BASE_URL/api/v1/api-keys" \
+  -H "Authorization: Bearer <superadmin_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "dashboards-read", "key_type": "read", "organization_id": "<org_id>", "project_ids": ["<project_id_1>", "<project_id_2>"], "expires_at": "2027-12-31T23:59:59Z"}'
+```
+
+The body shape must match the type (`organization_ids` for master, `organization_id` plus `project_ids` for read/write), otherwise the API returns `422`. Responses never contain the secret, except on create and regenerate.
+
+### `/projects/{id}/keys` is superadmin-only
+
+These routes used to be open to org admins and members. They now require a superadmin JWT, same as `/api-keys`. This is a behaviour change: org admins who minted keys themselves must ask a superadmin. The list endpoint shows every key that reaches the project, legacy and scoped, with `name`, `scope` and `status` fields added to the response.
+
+### Authorization matrix (summary)
+
+| Action | Superadmin JWT | Admin / Member JWT | Scoped master | Scoped write | Scoped read | Legacy keys |
+|---|---|---|---|---|---|---|
+| `/api-keys` and `/projects/{id}/keys` | Yes | No | No | No | No | No |
+| Users and organizations | Yes | Unchanged | No | No | No | No |
+| Create / update / delete project | Yes | Unchanged | Own orgs | No | No | No |
+| List projects | Yes | Unchanged | Own orgs | Granted projects | Granted projects | Unchanged |
+| Collections, devices, cross-collection jobs | Yes | Unchanged | Granted projects | No | No | Master only, own project |
+| Ingest data, CoAP publish | Yes | Unchanged | Granted projects | Granted projects | No | Write and master, own project |
+| Read data, stats, stream | Yes | Unchanged | Granted projects | Granted projects | Granted projects | All, own project |
+
+"Granted projects" means the project in the URL must belong to an organization the master key holds, or be in the read/write key's project set. Anything else returns `403`. MQTT and CoAP apply the same per-type rules to topics and paths. Revoked and expired keys are rejected everywhere.
 
 ### Step 6 — Create a Collection
 

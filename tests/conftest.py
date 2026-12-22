@@ -197,13 +197,18 @@ def client(mock_cassandra_session, test_user):
     """Provide a FastAPI TestClient with mocked dependencies."""
     del mock_cassandra_session
     from dependencies import (
+        ProjectCaller,
         check_organization_exists,
         check_project_exists,
         get_current_user_from_jwt,
         get_organization_id,
+        get_project_caller,
+        get_project_for_caller,
         get_selected_organization_id,
         verify_admin,
+        verify_admin_or_master_key,
         verify_endpoint_access,
+        verify_jwt_or_master_key,
         verify_master_access,
         verify_project_access,
         verify_superadmin,
@@ -223,6 +228,9 @@ def client(mock_cassandra_session, test_user):
     app.dependency_overrides[verify_endpoint_access] = lambda: True
     app.dependency_overrides[verify_master_access] = lambda: True
     app.dependency_overrides[verify_write_access] = lambda: True
+    app.dependency_overrides[get_project_caller] = lambda: ProjectCaller(user=test_user)
+    app.dependency_overrides[verify_admin_or_master_key] = lambda: ProjectCaller(user=test_user)
+    app.dependency_overrides[verify_jwt_or_master_key] = lambda: ProjectCaller(user=test_user)
 
     OrgRow = namedtuple(
         "OrgRow", ["id", "organization_name", "description", "tags", "creation_date"]
@@ -256,6 +264,7 @@ def client(mock_cassandra_session, test_user):
         creation_date=datetime.utcnow(),
     )
     app.dependency_overrides[check_project_exists] = lambda: mock_project
+    app.dependency_overrides[get_project_for_caller] = lambda: mock_project
 
     CollectionRow = namedtuple(
         "CollectionRow",

@@ -141,3 +141,21 @@ async def get_project_by_name(organization_id: uuid.UUID, project_name: str):
         "SELECT id FROM project WHERE organization_id=%s AND project_name=%s",
         (organization_id, project_name),
     )
+
+
+async def get_api_key_projects_from_db(key_id: uuid.UUID):
+    """Retrieve the projects a read/write or legacy API key is bound to.
+
+    Args:
+        key_id: UUID of the api_keys row.
+
+    Returns:
+        Project records granted through api_key_projects or the legacy binding.
+    """
+    return pg_fetchall(
+        "SELECT id, project_name, description, tags, creation_date, organization_id "
+        "FROM project WHERE id IN ("
+        "SELECT project_id FROM api_key_projects WHERE api_key_id=%s "
+        "UNION SELECT project_id FROM api_keys WHERE id=%s AND project_id IS NOT NULL)",
+        (key_id, key_id),
+    )
