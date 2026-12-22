@@ -267,6 +267,51 @@ class TestGetProjectKeyByValue:
 
         assert exc_info.value.status_code == 404
 
+    def test_falls_back_to_scoped_key(self, _patch_postgres):
+        """Verify an org-scoped key reaching the project is found by raw value."""
+        project_id = uuid.uuid4()
+        scoped = KeyRow(
+            id=uuid.uuid4(),
+            api_key=hash_api_key("scoped-secret"),
+            key_type="write",
+            created_at="2024-01-01",
+            project_id=None,
+        )
+
+        with (
+            patch("utilities.project_keys_utils.pg_fetchone", return_value=None),
+            patch(
+                "utilities.project_keys_utils.fetch_keys_reaching_project",
+                return_value=[scoped],
+            ),
+        ):
+            result = get_project_key_by_value("scoped-secret", project_id)
+
+        assert result == scoped
+
+    def test_scoped_fallback_no_match_raises_404(self, _patch_postgres):
+        """Verify 404 when no scoped key matches the value."""
+        project_id = uuid.uuid4()
+        other = KeyRow(
+            id=uuid.uuid4(),
+            api_key=hash_api_key("other"),
+            key_type="write",
+            created_at="2024-01-01",
+            project_id=None,
+        )
+
+        with (
+            patch("utilities.project_keys_utils.pg_fetchone", return_value=None),
+            patch(
+                "utilities.project_keys_utils.fetch_keys_reaching_project",
+                return_value=[other],
+            ),
+            pytest.raises(HTTPException) as exc_info,
+        ):
+            get_project_key_by_value("nope", project_id)
+
+        assert exc_info.value.status_code == 404
+
     def test_exception_raises_http_500(self, _patch_postgres):
         """Verify get_project_key_by_value raises HTTP 500 on database error."""
         project_id = uuid.uuid4()

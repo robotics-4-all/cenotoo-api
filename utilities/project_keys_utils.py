@@ -216,6 +216,15 @@ def delete_key_by_value(key_id: uuid.UUID):
         ) from e
 
 
+def _find_scoped_key_by_value(key_value: str, project_id: uuid.UUID):
+    """Return a scoped key reaching the project whose raw value or fingerprint matches."""
+    fingerprint = hash_api_key(key_value)
+    for candidate in fetch_keys_reaching_project(project_id, "all"):
+        if candidate.api_key in (fingerprint, key_value):
+            return candidate
+    return None
+
+
 def get_project_key_by_value(key_value: str, project_id: uuid.UUID):
     """Retrieve a project API key by raw value or stored fingerprint.
 
@@ -244,6 +253,8 @@ def get_project_key_by_value(key_value: str, project_id: uuid.UUID):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to fetch project key"
         ) from e
+    if not key:
+        key = _find_scoped_key_by_value(key_value, project_id)
     if not key:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Key not found")
     return key
