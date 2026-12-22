@@ -177,3 +177,6 @@ graphify-out/
 # Local development only
 docker-compose.override.yml
 local-dev/
+
+# Matrixx agent state
+.matrixx/

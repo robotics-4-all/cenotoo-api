@@ -1,3 +1,5 @@
+"""HTTP middleware that logs each request and its duration."""
+
 import logging
 import time
 

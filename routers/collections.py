@@ -1,3 +1,4 @@
+# pylint: disable=too-many-locals
 """Collection management endpoints.
 
 This module provides API endpoints for creating, updating, deleting,
@@ -9,7 +10,8 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from core.validators import validate_cql_identifier
+from core import cql
+from core.validators import cql_table, validate_cql_identifier
 from dependencies import (
     check_project_exists,
     get_organization_id,
@@ -185,6 +187,7 @@ async def evolve_collection_schema(
     collection_id: uuid.UUID,
     data: SchemaEvolutionRequest,
 ):
+    """Add or remove fields from the collection schema."""
     if not data.add_fields and not data.remove_fields:
         raise HTTPException(
             status_code=400, detail="At least one of add_fields or remove_fields must be provided."
@@ -225,6 +228,7 @@ async def get_collection_metrics(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ):
+    """Return metrics for the collection, including its Kafka topic and record count."""
     organization_id = get_organization_id(project_id)
     organization_name = get_organization_by_id(organization_id).organization_name
     project_name = get_project_by_id(project_id, organization_id).project_name
@@ -238,17 +242,17 @@ async def get_collection_metrics(
     validate_cql_identifier(project_name, "project")
     validate_cql_identifier(collection_name, "collection")
 
-    keyspace_name = f'"{organization_name}"'
-    table_name = f'"{project_name}_{collection_name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
 
     session = get_cassandra_session()
 
     record_count = None
+    record_count_limit = 100000
     try:
-        count_query = (
-            f"SELECT COUNT(*) FROM {keyspace_name}.{table_name} LIMIT 100000 ALLOW FILTERING"
-        )
-        row = session.execute(count_query).one()
+        row = session.execute(
+            cql.select(table_ref, "COUNT(*)", limit=True, allow_filtering=True),
+            [record_count_limit],
+        ).one()
         if row:
             record_count = row.count
     except Exception:
@@ -260,8 +264,10 @@ async def get_collection_metrics(
         yesterday = today - datetime.timedelta(days=1)
 
         for day in (today, yesterday):
-            query = f"SELECT timestamp FROM {keyspace_name}.{table_name} WHERE day=%s LIMIT 1 ALLOW FILTERING"
-            row = session.execute(query, (day,)).one()
+            row = session.execute(
+                cql.select(table_ref, "timestamp", ["day=%s"], limit=True, allow_filtering=True),
+                (day, 1),
+            ).one()
             if row and row.timestamp:
                 last_ingested_at = row.timestamp.isoformat()
                 break
@@ -275,6 +281,6 @@ async def get_collection_metrics(
         "kafka_topic": kafka_topic,
         "schema_fields": schema,
         "record_count": record_count,
-        "record_count_limit": 100000,
+        "record_count_limit": record_count_limit,
         "last_ingested_at": last_ingested_at,
     }

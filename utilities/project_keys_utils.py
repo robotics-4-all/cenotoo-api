@@ -42,7 +42,8 @@ def insert_project_key(project_id: uuid.UUID, key_type: str) -> str:
         key_id = uuid.uuid4()
 
         pg_execute(
-            "INSERT INTO api_keys (id, api_key, created_at, key_type, project_id) VALUES (%s, %s, NOW(), %s, %s)",
+            "INSERT INTO api_keys (id, api_key, created_at, key_type, project_id) VALUES (%s, %s, "
+            "NOW(), %s, %s)",
             (key_id, hash_api_key(key_value), key_type, project_id),
         )
 

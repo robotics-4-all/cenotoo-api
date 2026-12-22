@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments
+"""Tests for the store data endpoint."""
+
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest

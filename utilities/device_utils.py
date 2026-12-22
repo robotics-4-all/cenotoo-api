@@ -1,3 +1,5 @@
+"""Database helpers for devices."""
+
 import datetime
 import json
 import logging
@@ -14,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_device_by_id(device_id: uuid.UUID, project_id: uuid.UUID, organization_id: uuid.UUID):
+    """Return the device with the given ID, or None if not found."""
     return pg_fetchone(
         "SELECT id, project_id, organization_id, name, description, tags, status, "
         "last_seen, created_at FROM device "
@@ -23,6 +26,7 @@ def get_device_by_id(device_id: uuid.UUID, project_id: uuid.UUID, organization_i
 
 
 def check_device_exists(device_id: uuid.UUID, project_id: uuid.UUID):
+    """Return the device in the project, raising 404 if not found."""
     device = get_device_by_id(device_id, project_id, get_organization_id(project_id))
     if not device:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found.")
@@ -30,6 +34,7 @@ def check_device_exists(device_id: uuid.UUID, project_id: uuid.UUID):
 
 
 def fetch_all_devices(organization_id: uuid.UUID, project_id: uuid.UUID):
+    """Return all devices in the organization and project."""
     return pg_fetchall(
         "SELECT id, project_id, organization_id, name, description, tags, status, "
         "last_seen, created_at FROM device "
@@ -41,6 +46,7 @@ def fetch_all_devices(organization_id: uuid.UUID, project_id: uuid.UUID):
 def insert_device(
     organization_id: uuid.UUID, project_id: uuid.UUID, data: DeviceCreateRequest
 ) -> uuid.UUID:
+    """Insert a new device and return its ID."""
     device_id = uuid.uuid4()
     now = datetime.datetime.now(datetime.UTC)
     pg_execute(
@@ -61,6 +67,7 @@ def insert_device(
 
 
 def update_device_in_db(device_id: uuid.UUID, data: DeviceUpdateRequest):
+    """Apply the non-None fields from data to the device."""
     updates: list[str] = []
     params: list[Any] = []
 
@@ -82,10 +89,12 @@ def update_device_in_db(device_id: uuid.UUID, data: DeviceUpdateRequest):
 
 
 def delete_device_from_db(device_id: uuid.UUID):
+    """Delete the device with the given ID."""
     pg_execute("DELETE FROM device WHERE id=%s", (device_id,))
 
 
 def get_device_shadow(device_id: uuid.UUID):
+    """Return the shadow state for the given device, or None."""
     return pg_fetchone(
         "SELECT device_id, reported_state, desired_state, reported_at, desired_at "
         "FROM device_shadow WHERE device_id=%s",
@@ -94,6 +103,7 @@ def get_device_shadow(device_id: uuid.UUID):
 
 
 def upsert_reported_state(device_id: uuid.UUID, state_dict: dict[str, Any]):
+    """Upsert the reported shadow state and update last_seen."""
     now = datetime.datetime.now(datetime.UTC)
     pg_execute(
         "INSERT INTO device_shadow (device_id, reported_state, reported_at) "
@@ -106,6 +116,7 @@ def upsert_reported_state(device_id: uuid.UUID, state_dict: dict[str, Any]):
 
 
 def upsert_desired_state(device_id: uuid.UUID, state_dict: dict[str, Any]):
+    """Upsert the desired shadow state for the given device."""
     now = datetime.datetime.now(datetime.UTC)
     pg_execute(
         "INSERT INTO device_shadow (device_id, desired_state, desired_at) "
@@ -117,4 +128,5 @@ def upsert_desired_state(device_id: uuid.UUID, state_dict: dict[str, Any]):
 
 
 def compute_shadow_delta(reported: dict[str, Any], desired: dict[str, Any]) -> dict[str, Any]:
+    """Return desired keys whose value differs from reported."""
     return {k: v for k, v in desired.items() if reported.get(k) != v}

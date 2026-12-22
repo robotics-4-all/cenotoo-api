@@ -57,7 +57,8 @@ async def insert_user(
         role: The user's role within the organization.
     """
     pg_execute(
-        "INSERT INTO users (id, organization_id, username, password, role) VALUES (%s, %s, %s, %s, %s)",
+        "INSERT INTO users (id, organization_id, username, password, role) VALUES (%s, %s, %s, "
+        "%s, %s)",
         (user_id, organization_id, username, hashed_password, role),
     )
 

@@ -1,3 +1,5 @@
+"""Endpoints for managing devices within a project."""
+
 import json
 import uuid
 
@@ -55,6 +57,7 @@ def _device_row_to_response(row) -> DeviceResponse:
     dependencies=[Depends(verify_master_access)],
 )
 async def register_device(project_id: uuid.UUID, data: DeviceCreateRequest):
+    """Register a new device in the project."""
     organization_id = get_organization_id(project_id)
     device_id = insert_device(organization_id, project_id, data)
     row = get_device_by_id(device_id, project_id, organization_id)
@@ -71,6 +74,7 @@ async def list_devices(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
 ):
+    """List devices in the project, paginated by offset and limit."""
     organization_id = get_organization_id(project_id)
     rows = fetch_all_devices(organization_id, project_id)
     items = [_device_row_to_response(r) for r in rows]
@@ -88,6 +92,7 @@ async def get_device(
     project_id: uuid.UUID,
     device_id: uuid.UUID,
 ):
+    """Return the device with the given ID."""
     row = check_device_exists(device_id, project_id)
     return _device_row_to_response(row)
 
@@ -102,6 +107,7 @@ async def update_device(
     device_id: uuid.UUID,
     data: DeviceUpdateRequest,
 ):
+    """Update the device with the given ID."""
     row = check_device_exists(device_id, project_id)
     update_device_in_db(device_id, data)
     organization_id = get_organization_id(project_id)
@@ -118,6 +124,7 @@ async def delete_device(
     project_id: uuid.UUID,
     device_id: uuid.UUID,
 ):
+    """Delete the device with the given ID."""
     check_device_exists(device_id, project_id)
     delete_device_from_db(device_id)
     return {"message": f"Device {device_id} deleted."}
@@ -133,6 +140,7 @@ async def get_shadow(
     project_id: uuid.UUID,
     device_id: uuid.UUID,
 ):
+    """Return the shadow (reported, desired, delta) for the device."""
     check_device_exists(device_id, project_id)
     shadow = get_device_shadow(device_id)
     reported: dict = json.loads(shadow.reported_state) if shadow and shadow.reported_state else {}
@@ -158,6 +166,7 @@ async def set_desired_state(
     device_id: uuid.UUID,
     data: ShadowUpdateRequest,
 ):
+    """Set the desired shadow state for the device."""
     check_device_exists(device_id, project_id)
     upsert_desired_state(device_id, data.state)
     return {"message": "Desired state updated."}
@@ -173,6 +182,7 @@ async def update_reported_state(
     device_id: uuid.UUID,
     data: ShadowUpdateRequest,
 ):
+    """Update the reported shadow state for the device."""
     check_device_exists(device_id, project_id)
     upsert_reported_state(device_id, data.state)
     return {"message": "Reported state updated."}

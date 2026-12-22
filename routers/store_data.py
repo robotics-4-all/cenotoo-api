@@ -1,3 +1,5 @@
+"""Endpoint for writing records directly to Cassandra, bypassing Kafka."""
+
 import logging
 import uuid
 

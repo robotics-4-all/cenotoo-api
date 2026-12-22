@@ -1,3 +1,5 @@
+"""Tests for the health endpoints."""
+
 from unittest.mock import MagicMock, patch
 
 

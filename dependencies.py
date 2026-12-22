@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from fastapi import Depends, HTTPException, status
-from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, OAuth2PasswordBearer
+from fastapi.security import APIKeyHeader, OAuth2PasswordBearer
 
 from services.auth_service import verify_jwt_token
 from utilities.organization_utils import get_organization_by_id
@@ -299,7 +299,7 @@ def verify_project_access(
 def verify_endpoint_access(
     project_id: uuid.UUID,
     jwt_token: str | None = Depends(oauth2_scheme),
-    api_key: HTTPAuthorizationCredentials | None = Depends(header_scheme),
+    api_key: str | None = Depends(header_scheme),
 ):
     """Verify access to an endpoint using either JWT or API key.
 
@@ -325,7 +325,7 @@ def verify_endpoint_access(
 def verify_master_access(
     project_id: uuid.UUID,
     jwt_token: str | None = Depends(oauth2_scheme),
-    api_key: HTTPAuthorizationCredentials | None = Depends(header_scheme),
+    api_key: str | None = Depends(header_scheme),
 ):
     """Verify master-level access to a project.
 
@@ -350,7 +350,7 @@ def verify_master_access(
 def verify_write_access(
     project_id: uuid.UUID,
     jwt_token: str | None = Depends(oauth2_scheme),
-    api_key: HTTPAuthorizationCredentials | None = Depends(header_scheme),
+    api_key: str | None = Depends(header_scheme),
 ):
     """Verify write-level access to a project.
 

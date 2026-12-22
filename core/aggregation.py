@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments,too-many-locals
+"""Aggregation of time-series records into statistics and interval buckets."""
+
 from datetime import timedelta
 
 import numpy as np

@@ -37,6 +37,8 @@ class Username(BaseModel):
 
 
 class UserRoleUpdateRequest(BaseModel):
+    """Request body for changing a user's role."""
+
     username: str
     role: Role
 

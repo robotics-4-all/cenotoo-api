@@ -1,3 +1,5 @@
+"""Validation and quoting helpers for names used in CQL statements."""
+
 import re
 
 from core.exceptions import ValidationError
@@ -20,6 +22,22 @@ def validate_cql_identifier(name: str, label: str = "identifier") -> str:
             )
         )
     return name
+
+
+def quote_cql_identifier(name: str, label: str = "identifier") -> str:
+    """Quote a CQL identifier, escaping embedded double quotes."""
+    if not name or not name.strip():
+        raise ValidationError(detail=f"Empty {label} name is not allowed")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise ValidationError(detail=f"Invalid {label} name: control characters are not allowed")
+    return '"' + name.replace('"', '""') + '"'
+
+
+def cql_table(keyspace: str, table: str) -> str:
+    """Validate and quote a keyspace and table name for use in CQL."""
+    validate_cql_identifier(keyspace, "keyspace")
+    validate_cql_identifier(table, "table")
+    return quote_cql_identifier(keyspace, "keyspace") + "." + quote_cql_identifier(table, "table")
 
 
 MIN_PASSWORD_LENGTH = 8

@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments,import-outside-toplevel
+"""Tests for the statistics endpoint without distinct values."""
+
 import json
 from collections import namedtuple
 from datetime import datetime
@@ -6,6 +9,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import routers.get_data_stats as _stats_module
+
+# pylint: disable=protected-access
 
 
 class TestGetDataStatsNonDistinct:

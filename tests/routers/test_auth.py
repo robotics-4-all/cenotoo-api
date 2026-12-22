@@ -1,3 +1,5 @@
+"""Tests for the authentication endpoints."""
+
 from collections import namedtuple
 from unittest.mock import patch
 

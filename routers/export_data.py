@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments,too-many-locals
+"""Endpoint for exporting collection data as CSV or JSON."""
+
 import datetime
 import io
 import logging
@@ -7,7 +10,8 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 
-from core.validators import validate_cql_identifier
+from core import cql
+from core.validators import cql_table, validate_cql_identifier
 from dependencies import (
     check_project_exists,
     get_organization_id,
@@ -32,13 +36,14 @@ session = get_cassandra_session()
 def export_data(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
-    format: str = Query("csv", description="Export format: csv or parquet"),
+    export_format: str = Query("csv", alias="format", description="Export format: csv or parquet"),
     limit: int = Query(10000, le=100000, description="Max rows to export"),
     offset: int = Query(0, description="Rows to skip"),
     organization_id: uuid.UUID = Depends(get_organization_id),
     _=Depends(verify_endpoint_access),
 ):
-    if format not in ("csv", "parquet"):
+    """Export collection records as a CSV or Parquet file download."""
+    if export_format not in ("csv", "parquet"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Format must be csv or parquet"
         )
@@ -55,13 +60,12 @@ def export_data(
     validate_cql_identifier(project_name, "project")
     validate_cql_identifier(collection_name, "collection")
 
-    keyspace_name = f'"{organization_name}"'
-    table_name = f'"{project_name}_{collection_name}"'
+    table_ref = cql_table(organization_name, f"{project_name}_{collection_name}")
 
-    query = f"SELECT * FROM {keyspace_name}.{table_name} LIMIT {limit + offset} ALLOW FILTERING"
+    query = cql.select(table_ref, limit=True, allow_filtering=True)
 
     try:
-        results = session.execute(query)
+        results = session.execute(query, [limit + offset])
         column_names = list(results.column_names)
         all_results = []
         for row in results:
@@ -87,12 +91,11 @@ def export_data(
 
         df = pd.DataFrame(all_results, columns=column_names if not all_results else None)
 
-        if format == "csv":
-            buf = io.StringIO()
-            df.to_csv(buf, index=False)
-            buf.seek(0)
+        if export_format == "csv":
+            csv_buf = io.StringIO()
+            df.to_csv(csv_buf, index=False)
             return StreamingResponse(
-                iter([buf.getvalue()]),
+                iter([csv_buf.getvalue()]),
                 media_type="text/csv",
                 headers={"Content-Disposition": f'attachment; filename="{collection_name}.csv"'},
             )

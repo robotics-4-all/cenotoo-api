@@ -1,3 +1,5 @@
+"""Endpoints for managing webhook rules on a collection."""
+
 import logging
 import uuid
 
@@ -35,6 +37,7 @@ def create_rule(
     collection_id: uuid.UUID,
     data: RuleCreateRequest,
 ):
+    """Create a webhook rule for the collection."""
     if data.operator not in ("gt", "lt", "gte", "lte", "eq", "neq"):
         raise HTTPException(status_code=400, detail="Invalid operator")
 
@@ -53,6 +56,7 @@ def list_rules(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ):
+    """List webhook rules for the collection."""
     rules = fetch_all_rules(project_id, collection_id)
     return [_format_rule_response(r) for r in rules]
 
@@ -68,6 +72,7 @@ def get_rule(
     collection_id: uuid.UUID,
     rule_id: uuid.UUID,
 ):
+    """Return the rule with the given ID."""
     rule = check_rule_exists(rule_id, project_id, collection_id)
     return _format_rule_response(rule)
 
@@ -84,6 +89,7 @@ def update_rule(
     rule_id: uuid.UUID,
     data: RuleUpdateRequest,
 ):
+    """Update the rule with the given ID."""
     update_rule_in_db(rule_id, project_id, collection_id, data)
     rule = get_rule_by_id(rule_id, project_id, collection_id)
     return _format_rule_response(rule)
@@ -99,6 +105,7 @@ def delete_rule(
     collection_id: uuid.UUID,
     rule_id: uuid.UUID,
 ):
+    """Delete the rule with the given ID."""
     delete_rule_from_db(rule_id, project_id, collection_id)
     return {"message": "Rule deleted successfully"}
 

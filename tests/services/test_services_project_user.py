@@ -1,3 +1,4 @@
+# pylint: disable=too-few-public-methods,import-outside-toplevel
 """Unit tests for project, project-key, and user service modules.
 
 Covers:
@@ -673,4 +674,3 @@ class TestGetAllUsersService:
         assert "users" in result
         assert len(result["users"]) == 2
         mock_get_all.assert_awaited_once_with(_org_id)
-

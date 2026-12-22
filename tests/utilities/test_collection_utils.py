@@ -1,3 +1,6 @@
+# pylint: disable=import-outside-toplevel
+"""Tests for utilities.collection_utils."""
+
 import datetime
 import uuid
 from collections import namedtuple
@@ -295,7 +298,6 @@ class TestCreateCassandraTable:
 
         assert exc_info.value.status_code == 500
 
-
     @pytest.mark.asyncio
     async def test_existing_topic_is_reused(self):
         """Verify a topic left by a failed create does not block a retry."""
@@ -306,6 +308,7 @@ class TestCreateCassandraTable:
 
         with patch("utilities.collection_utils.get_kafka_admin_client", return_value=mock_admin):
             await create_kafka_topic("org", "proj", "coll")
+
 
 class TestDeleteKafkaTopic:
     """Tests for delete_kafka_topic."""
@@ -423,6 +426,17 @@ class TestInsertDataIntoTable:
         mock_cassandra_session.execute.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_quotes_column_key_with_double_quote(self, mock_cassandra_session):
+        """Verify a record key containing a double quote cannot break out of its identifier."""
+        records = [{'weird"key': 1.0, "timestamp": datetime.datetime(2024, 1, 1, 12, 0, 0)}]
+
+        await insert_data_into_table("org_name", "proj_name", "coll_name", records)
+
+        query = mock_cassandra_session.execute.call_args[0][0]
+        assert '"weird""key"' in query
+        assert "%s" in query
+
+    @pytest.mark.asyncio
     async def test_db_exception_raises_http_500(self, mock_cassandra_session):
         """Verify insert_data_into_table raises HTTP 500 on database error."""
         records = [{"temp": 25.0}]
@@ -442,7 +456,6 @@ class TestKeyspaceIsQuoted:
 
     async def test_create(self, mock_cassandra_session):
         """Verify CREATE TABLE keeps capital letters."""
-        from models.collection_models import CollectionCreateRequest
         from utilities.collection_utils import create_cassandra_table
 
         data = CollectionCreateRequest(
@@ -480,7 +493,6 @@ class TestKeyspaceIsQuoted:
         from utilities.collection_utils import (
             alter_cassandra_table_add_columns,
             alter_cassandra_table_drop_columns,
-            insert_data_into_table,
         )
 
         names = (self.ORG, self.PROJECT, self.COLLECTION)
@@ -495,3 +507,15 @@ class TestKeyspaceIsQuoted:
         )
         await insert_data_into_table(*names, [{"key": "k", "timestamp": "2026-01-01T00:00:00Z"}])
         assert f"INSERT INTO {self.TABLE} (" in mock_cassandra_session.execute.call_args[0][0]
+
+    async def test_create_quotes_column_names(self, mock_cassandra_session):
+        """Verify CREATE TABLE escapes double quotes in schema column names."""
+        from utilities.collection_utils import create_cassandra_table
+
+        data = CollectionCreateRequest(
+            name=self.COLLECTION, description="d", collection_schema={'weird"col': 1.0}
+        )
+        with patch("utilities.collection_utils.create_keyspace_in_db", new_callable=AsyncMock):
+            await create_cassandra_table(self.ORG, self.PROJECT, data)
+        query = mock_cassandra_session.execute.call_args[0][0]
+        assert '"weird""col" decimal' in query

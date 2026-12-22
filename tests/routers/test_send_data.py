@@ -1,3 +1,6 @@
+# pylint: disable=too-many-arguments
+"""Tests for the send data endpoint."""
+
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -157,6 +160,8 @@ class TestValidateMessageAgainstSimpleSchema:
 
 class TestSendDataEndpoint:
     """Integration tests for the POST /projects/{id}/collections/{id}/send_data endpoint."""
+
+    mock_producer: MagicMock
 
     SCHEMA = {
         "key": "text",

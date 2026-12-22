@@ -1,9 +1,13 @@
+# pylint: disable=too-few-public-methods
+"""Tests for utilities.organization_utils."""
+
 import uuid
 from collections import namedtuple
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from core.exceptions import ValidationError
 from utilities.organization_utils import (
     create_keyspace_in_db,
     delete_keyspace_in_db,
@@ -174,6 +178,14 @@ class TestCreateKeyspaceInDb:
         query = mock_cassandra_session.execute.call_args[0][0]
         assert '"org_with_spaces"' in query
 
+    @pytest.mark.asyncio
+    async def test_rejects_unsafe_keyspace_name(self, mock_cassandra_session):
+        """Verify create_keyspace_in_db rejects a keyspace name with unsafe characters."""
+        with pytest.raises(ValidationError):
+            await create_keyspace_in_db("bad;name")
+
+        mock_cassandra_session.execute.assert_not_called()
+
 
 class TestDeleteKeyspaceInDb:
     """Tests for delete_keyspace_in_db."""
@@ -187,6 +199,14 @@ class TestDeleteKeyspaceInDb:
         query = mock_cassandra_session.execute.call_args[0][0]
         assert "DROP KEYSPACE IF EXISTS" in query
         assert '"My_Org"' in query
+
+    @pytest.mark.asyncio
+    async def test_rejects_unsafe_keyspace_name(self, mock_cassandra_session):
+        """Verify delete_keyspace_in_db rejects a keyspace name with unsafe characters."""
+        with pytest.raises(ValidationError):
+            await delete_keyspace_in_db('bad"name')
+
+        mock_cassandra_session.execute.assert_not_called()
 
 
 class TestGetAllOrganizationsFromDb:

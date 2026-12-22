@@ -1,3 +1,6 @@
+# pylint: disable=too-few-public-methods,too-many-arguments
+"""Tests for the statistics endpoint with distinct values."""
+
 import json
 from collections import namedtuple
 from datetime import datetime
@@ -6,6 +9,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import routers.get_data_stats as _stats_module
+from config import settings
+
+# pylint: disable=protected-access
 
 
 class TestGetDataStatsEndpoints:
@@ -593,8 +599,6 @@ class TestGetDataStatsEndpoints:
         """Verify distinct path returns 400 when row cap is hit."""
         self._setup_name_mocks(mock_org, mock_proj, mock_coll)
 
-        from config import settings
-
         DataRow = namedtuple("DataRow", ["key", "temperature", "timestamp"])
         cap = settings.max_stats_rows
         data_rows = [
@@ -686,3 +690,54 @@ class TestGetDataStatsEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert data["interval_buckets"] is None
+
+
+class TestDistinctQuerySafety:
+    """Distinct stats queries bind values and escape identifiers."""
+
+    mock_session: MagicMock
+
+    @pytest.fixture(autouse=True)
+    def _patch_router_deps(self, sample_org_id):
+        self.mock_session = MagicMock()
+        _stats_module._schema_cache.clear()
+        with (
+            patch("routers.get_data_stats.get_organization_id", return_value=sample_org_id),
+            patch("routers.get_data_stats.session", self.mock_session),
+        ):
+            yield
+
+    @patch("routers.get_data_stats.get_collection_by_id")
+    @patch("routers.get_data_stats.get_project_by_id")
+    @patch("routers.get_data_stats.get_organization_by_id")
+    def test_distinct_binds_limit_and_quotes_attribute(
+        self,
+        mock_org,
+        mock_proj,
+        mock_coll,
+        client,
+        sample_project_id,
+        sample_collection_id,
+    ):
+        """Verify distinct queries quote the attribute and bind the limit."""
+        mock_org.return_value = MagicMock(organization_name="test_org")
+        mock_proj.return_value = MagicMock(project_name="test_project")
+        mock_coll.return_value = MagicMock(collection_name="test_collection")
+        SchemaRow = namedtuple("SchemaRow", ["column_name", "type"])
+        schema_rows = [
+            SchemaRow(column_name="key", type="text"),
+            SchemaRow(column_name='temp"x', type="float"),
+            SchemaRow(column_name="timestamp", type="timestamp"),
+        ]
+        self.mock_session.execute.side_effect = [schema_rows, []]
+
+        response = client.get(
+            f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/statistics",
+            params={"attribute": 'temp"x', "stat": "distinct"},
+        )
+
+        assert response.status_code == 200
+        query, params = self.mock_session.execute.call_args_list[-1].args
+        assert '"temp""x"' in query
+        assert "LIMIT %s ALLOW FILTERING" in query
+        assert params[-1] == settings.max_stats_rows

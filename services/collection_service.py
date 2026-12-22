@@ -1,3 +1,5 @@
+"""Business logic for creating, updating and deleting collections."""
+
 import uuid
 
 from fastapi import HTTPException

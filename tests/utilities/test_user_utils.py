@@ -1,3 +1,6 @@
+# pylint: disable=too-few-public-methods
+"""Tests for utilities.user_utils."""
+
 import uuid
 from collections import namedtuple
 from unittest.mock import MagicMock, patch
@@ -170,4 +173,3 @@ class TestGetAllUsersInOrganization:
             result = await get_all_users_in_organization(org_id)
 
         assert result == []
-
