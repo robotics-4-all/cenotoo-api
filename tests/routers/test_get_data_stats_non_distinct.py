@@ -149,7 +149,7 @@ class TestGetDataStatsNonDistinct:
                 {
                     "operator": "or",
                     "operands": [
-                        {"property_name": "temperature", "operator": "gt", "property_value": 20},
+                        {"property_name": "temperature", "operator": "eq", "property_value": 20},
                     ],
                 },
             ]

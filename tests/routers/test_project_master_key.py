@@ -77,15 +77,17 @@ def store():
 
 @pytest.fixture
 def api(store):
-    """Real app with the real auth dependencies; only the org setting is overridden."""
+    """Real app with the real auth dependencies; project->org lookup uses PROJECT_ORG."""
     del store
     from dependencies import get_organization_id
     from main import app
 
-    app.dependency_overrides[get_organization_id] = lambda: ORG_A
+    def fake_org_id(project_id=None):
+        return PROJECT_ORG.get(project_id, ORG_A)
+
+    app.dependency_overrides[get_organization_id] = fake_org_id
     with (
-        patch("dependencies.get_organization_id", return_value=ORG_A),
-        patch("routers.project.get_organization_id", return_value=ORG_A),
+        patch("dependencies.get_organization_id", side_effect=fake_org_id),
         TestClient(app, raise_server_exceptions=False) as tc,
     ):
         yield tc
@@ -326,6 +328,11 @@ def jwt_user():
     with (
         patch("dependencies.verify_jwt_token", return_value="someone"),
         patch("dependencies.get_user_by_username", side_effect=lambda _: holder["user"]),
+        patch(
+            "dependencies.get_organization_by_id",
+            side_effect=lambda oid: type("Org", (), {"id": oid})(),
+        ),
+        patch("dependencies.verify_project_access", side_effect=lambda _pid, user: user),
     ):
         yield holder
 
@@ -334,24 +341,31 @@ BEARER = {"Authorization": "Bearer token"}
 
 
 class TestJwtUnchanged:
-    """JWT callers keep acting on the deployment organization."""
+    """JWT callers act on their selected organization under multi-org rules."""
 
-    @pytest.mark.parametrize(("role", "org"), [("admin", ORG_A), ("superadmin", ORG_C)])
-    def test_jwt_creates_in_deployment_org(self, api, create_svc, jwt_user, role, org):
-        jwt_user["user"] = UserRow(uuid.uuid4(), "u", "p", role, org)
+    def test_jwt_superadmin_creates_in_requested_org(self, api, create_svc, jwt_user):
+        jwt_user["user"] = UserRow(uuid.uuid4(), "u", "p", "superadmin", ORG_C)
         response = api.post(
             f"/api/v1/projects?organization_id={ORG_B}", json=NEW_PROJECT, headers=BEARER
         )
         assert response.status_code == 200
+        assert create_svc.call_args[0][0] == ORG_B
+
+    def test_jwt_admin_creates_in_own_org(self, api, create_svc, jwt_user):
+        jwt_user["user"] = UserRow(uuid.uuid4(), "u", "p", "admin", ORG_A)
+        response = api.post("/api/v1/projects", json=NEW_PROJECT, headers=BEARER)
+        assert response.status_code == 200
         assert create_svc.call_args[0][0] == ORG_A
 
-    def test_jwt_user_of_other_org_is_forbidden(self, api, create_svc, jwt_user):
+    def test_jwt_admin_of_other_org_is_forbidden(self, api, create_svc, jwt_user):
         jwt_user["user"] = UserRow(uuid.uuid4(), "u", "p", "admin", ORG_C)
-        response = api.post("/api/v1/projects", json=NEW_PROJECT, headers=BEARER)
+        response = api.post(
+            f"/api/v1/projects?organization_id={ORG_A}", json=NEW_PROJECT, headers=BEARER
+        )
         assert response.status_code == 403
         create_svc.assert_not_called()
 
-    def test_jwt_lists_deployment_org(self, api, jwt_user):
+    def test_jwt_lists_own_org(self, api, jwt_user):
         jwt_user["user"] = UserRow(uuid.uuid4(), "u", "p", "admin", ORG_A)
         with patch(
             "routers.project.get_all_projects_service",
@@ -360,7 +374,7 @@ class TestJwtUnchanged:
         ) as mock_svc:
             response = api.get("/api/v1/projects", headers=BEARER)
         assert response.status_code == 200
-        mock_svc.assert_awaited_once_with(ORG_A)
+        mock_svc.assert_awaited_once_with(ORG_A, None)
 
     def test_jwt_deletes_project(self, api, jwt_user):
         jwt_user["user"] = UserRow(uuid.uuid4(), "u", "p", "admin", ORG_A)

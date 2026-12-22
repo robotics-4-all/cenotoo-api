@@ -55,7 +55,7 @@ def _device_row_to_response(row) -> DeviceResponse:
     dependencies=[Depends(verify_master_access)],
 )
 async def register_device(project_id: uuid.UUID, data: DeviceCreateRequest):
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     device_id = insert_device(organization_id, project_id, data)
     row = get_device_by_id(device_id, project_id, organization_id)
     return _device_row_to_response(row)
@@ -71,7 +71,7 @@ async def list_devices(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
 ):
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     rows = fetch_all_devices(organization_id, project_id)
     items = [_device_row_to_response(r) for r in rows]
     page = items[offset : offset + limit]
@@ -104,7 +104,7 @@ async def update_device(
 ):
     row = check_device_exists(device_id, project_id)
     update_device_in_db(device_id, data)
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     updated = get_device_by_id(device_id, project_id, organization_id)
     return _device_row_to_response(updated or row)
 

@@ -10,10 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from config import settings
 from core.aggregation import aggregate_data
-from core.filters import generate_filter_condition_parameterized
+from core.filters import generate_filter_condition_parameterized, or_to_in
 from dependencies import (
     check_project_exists,
-    generate_filter_condition,
     get_organization_id,
     verify_endpoint_access,
 )
@@ -85,7 +84,7 @@ async def get_collection_statistics(
     limit: int | None = Query(None, description="Maximum number of results to return"),
 ):
     """Retrieve aggregated statistics for a collection's data."""
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     # Get names from IDs
     organization = get_organization_by_id(organization_id)
     organization_name = organization.organization_name
@@ -126,6 +125,12 @@ async def get_collection_statistics(
             raise HTTPException(status_code=422, detail="attribute is required when stat=distinct")
 
         try:
+            schema = _get_schema(session, organization_name, project_name, collection_name)
+            if attribute not in schema:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Attribute '{attribute}' does not exist in the collection schema.",
+                )
             # For distinct operations, we return distinct values with min/max timestamps per key
             # Get key, attribute, and timestamp for grouping and analysis
 
@@ -138,23 +143,13 @@ async def get_collection_statistics(
                 filters_list = json.loads(filters)
                 for f in filters_list:
                     if f["operator"] == "or":
-                        or_conditions = []
-                        for operand in f["operands"]:
-                            filter_condition = generate_filter_condition(
-                                operand["property_name"],
-                                operand["operator"],
-                                operand["property_value"],
-                            )
-                            if filter_condition:
-                                or_conditions.append(filter_condition)
-                        if or_conditions:
-                            conditions.append(f"({' OR '.join(or_conditions)})")
-                    else:
-                        filter_condition = generate_filter_condition(
-                            f["property_name"], f["operator"], f["property_value"]
-                        )
-                        if filter_condition:
-                            conditions.append(filter_condition)
+                        f = or_to_in(f["operands"])
+                    frag, fparams = generate_filter_condition_parameterized(
+                        f["property_name"], f["operator"], f["property_value"]
+                    )
+                    if frag:
+                        conditions.append(frag)
+                        params.extend(fparams)
 
             if ts_from and ts_to:
                 conditions.append('"timestamp" >= %s AND "timestamp" <= %s')
@@ -325,23 +320,13 @@ async def get_collection_statistics(
         filters_list = json.loads(filters)
         for f in filters_list:
             if f["operator"] == "or":
-                or_conditions = []
-                for operand in f["operands"]:
-                    frag, fparams = generate_filter_condition_parameterized(
-                        operand["property_name"], operand["operator"], operand["property_value"]
-                    )
-                    if frag:
-                        or_conditions.append(frag)
-                        filter_params.extend(fparams)
-                if or_conditions:
-                    conditions.append(f"({' OR '.join(or_conditions)})")
-            else:
-                frag, fparams = generate_filter_condition_parameterized(
-                    f["property_name"], f["operator"], f["property_value"]
-                )
-                if frag:
-                    conditions.append(frag)
-                    filter_params.extend(fparams)
+                f = or_to_in(f["operands"])
+            frag, fparams = generate_filter_condition_parameterized(
+                f["property_name"], f["operator"], f["property_value"]
+            )
+            if frag:
+                conditions.append(frag)
+                filter_params.extend(fparams)
 
     time_params: list[Any] = []
     if ts_from and ts_to:

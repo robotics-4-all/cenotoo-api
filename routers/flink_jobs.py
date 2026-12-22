@@ -45,7 +45,7 @@ async def create_guided_job(
     collection_id: uuid.UUID,
     job: GuidedJobRequest,
 ):
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     return await create_guided_job_service(organization_id, project_id, collection_id, job)
 
 
@@ -73,7 +73,7 @@ async def get_custom_hint(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ):
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     return await get_custom_schema_service(organization_id, project_id, collection_id)
 
 
@@ -88,7 +88,7 @@ async def create_custom_job(
     collection_id: uuid.UUID,
     job: CustomJobRequest,
 ):
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     return await create_custom_job_service(organization_id, project_id, collection_id, job)
 
 
@@ -143,7 +143,7 @@ async def restart_job(
     collection_id: uuid.UUID,
     job_id: uuid.UUID,
 ):
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     return await restart_job_service(organization_id, project_id, collection_id, job_id)
 
 

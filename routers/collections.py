@@ -64,7 +64,7 @@ async def create_collection(
     Returns:
         Created collection information.
     """
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     return await create_collection_service(organization_id, project_id, collection_data)
 
 
@@ -91,7 +91,7 @@ async def update_collection(
     Returns:
         Updated collection information.
     """
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     return await update_collection_service(
         organization_id, project_id, collection_id, collection_data
     )
@@ -118,7 +118,7 @@ async def delete_collection(
     Returns:
         Success message.
     """
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     return await delete_collection_service(organization_id, project_id, collection_id)
 
 
@@ -143,7 +143,7 @@ async def get_all_collections(
     Returns:
         List of all collections in the project.
     """
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     all_items = await get_all_collections_service(organization_id, project_id)
     page = all_items[offset : offset + limit]
     return PaginatedResponse(items=page, total=len(all_items), offset=offset, limit=limit)
@@ -171,7 +171,7 @@ async def get_collection_info(
     Returns:
         Collection information.
     """
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     return await get_collection_info_service(organization_id, project_id, collection_id)
 
 
@@ -189,7 +189,7 @@ async def evolve_collection_schema(
         raise HTTPException(
             status_code=400, detail="At least one of add_fields or remove_fields must be provided."
         )
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     organization_name = get_organization_by_id(organization_id).organization_name
     collection = get_collection_by_id(collection_id, project_id, organization_id)
     project_name = get_project_by_id(project_id, organization_id).project_name
@@ -225,7 +225,7 @@ async def get_collection_metrics(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ):
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     organization_name = get_organization_by_id(organization_id).organization_name
     project_name = get_project_by_id(project_id, organization_id).project_name
     collection = get_collection_by_id(collection_id, project_id, organization_id)

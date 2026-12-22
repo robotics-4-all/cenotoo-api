@@ -231,3 +231,21 @@ class TestAggregateData:
         assert len(result) == 1
         interval_start = result[0]["interval_start"]
         assert interval_start.day == 1
+
+    def test_distinct_on_group_by_column(self):
+        """distinct with attribute == group_by must not fail on a duplicate column."""
+        data = [
+            {"timestamp": datetime(2024, 1, 1, h).isoformat(), "key": k}
+            for h, k in [(1, "a"), (2, "a"), (3, "b")]
+        ]
+        result = aggregate_data(data, 24, "hours", "distinct", "key", "key")
+        assert {r["key"]: r["distinct_key"] for r in result} == {"a": 1, "b": 1}
+
+    def test_distinct_counts_text_values(self):
+        """distinct counts text values instead of coercing them to NaN."""
+        data = [
+            {"timestamp": datetime(2024, 1, 1, 1).isoformat(), "key": "a", "site": "north"},
+            {"timestamp": datetime(2024, 1, 1, 2).isoformat(), "key": "a", "site": "south"},
+        ]
+        result = aggregate_data(data, 24, "hours", "distinct", "site", "key")
+        assert result[0]["distinct_site"] == 2

@@ -168,10 +168,11 @@ class TestSendDataEndpoint:
     @pytest.fixture(autouse=True)
     def _patch_router_deps(self, sample_org_id):
         """Patch get_organization_id and the Kafka producer factory."""
-        mock_producer = MagicMock()
+        self.mock_producer = MagicMock()
+        self.mock_producer.flush.return_value = 0  # every message confirmed
         with (
             patch("routers.send_data.get_organization_id", return_value=sample_org_id),
-            patch("routers.send_data.get_kafka_producer", return_value=mock_producer),
+            patch("routers.send_data.get_kafka_producer", return_value=self.mock_producer),
         ):
             yield
 
@@ -210,6 +211,33 @@ class TestSendDataEndpoint:
         data = response.json()
         assert data["processed_count"] == 1
         assert "successfully" in data["message"]
+
+    @patch("routers.send_data.fetch_collection_schema", new_callable=AsyncMock)
+    @patch("routers.send_data.get_collection_by_id")
+    @patch("routers.send_data.get_project_by_id")
+    @patch("routers.send_data.get_organization_by_id")
+    def test_send_returns_503_when_kafka_does_not_confirm(
+        self,
+        mock_org,
+        mock_proj,
+        mock_coll,
+        mock_schema,
+        client,
+        sample_project_id,
+        sample_collection_id,
+    ):
+        """Unconfirmed or failed deliveries must not be reported as success."""
+        self._setup_name_mocks(mock_org, mock_proj, mock_coll, mock_schema)
+        url = self._build_url(sample_project_id, sample_collection_id)
+
+        self.mock_producer.flush.return_value = 1  # one message still queued at timeout
+        assert client.post(url, json={"temperature": 25.0}).status_code == 503
+
+        self.mock_producer.flush.return_value = 0
+        self.mock_producer.produce.side_effect = lambda *a, on_delivery, **k: on_delivery(
+            "broker error", None
+        )
+        assert client.post(url, json={"temperature": 25.0}).status_code == 503
 
     @patch("routers.send_data.fetch_collection_schema", new_callable=AsyncMock)
     @patch("routers.send_data.get_collection_by_id")

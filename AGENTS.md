@@ -6,7 +6,7 @@
 
 ## OVERVIEW
 
-Single-org-per-deployment REST API for real-time data ingestion (→ Kafka), storage (Cassandra), and retrieval. Auth via JWT + API keys. No consumer containers — shared infrastructure handles Kafka→Cassandra.
+Multi-organization REST API for real-time data ingestion (→ Kafka), storage (Cassandra), and retrieval. Auth via JWT + API keys. No consumer containers — shared infrastructure handles Kafka→Cassandra.
 
 ## STRUCTURE
 
@@ -71,7 +71,7 @@ Single-org-per-deployment REST API for real-time data ingestion (→ Kafka), sto
 
 ```
 Request → OAuth2PasswordBearer (JWT) or APIKeyHeader (X-API-Key)
-  ├── JWT path: verify_jwt_token → get_user_by_username → check org membership
+  ├── JWT path: verify_jwt_token → get_user_by_username → superadmin, admin of the project's organization, or project assigned in user_projects
   └── API key path: hash_api_key → lookup in api_keys table → check role
 ```
 
@@ -132,7 +132,10 @@ Some routers import from `dependencies`, others from `core/`. Use `core/` for ne
 
 ### Organization ID
 
-Single org per deployment: `ORGANIZATION_ID` env var → `config.settings.organization_id`. Not a path parameter. All routes operate on this one org.
+- Project routes take the organization from the project row: `get_organization_id(project_id)`.
+- Other routes use `Depends(get_selected_organization_id)`: the user's own organization, or the `organization_id` path or query parameter for superadmins.
+- `verify_admin` checks the role only. Always combine it with `get_selected_organization_id` or `verify_project_access`, which limit an admin to their own organization.
+- `verify_project_access()` is the only check for logins on project routes. Superadmins pass, admins pass for projects of their own organization, and members need a row in `user_projects`. `tests/test_project_isolation.py` calls every `/projects/{project_id}` route and fails if a new one lacks the check.
 
 ## COMMANDS
 

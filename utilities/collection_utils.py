@@ -3,6 +3,7 @@ import logging
 import uuid
 from typing import Any
 
+from confluent_kafka import KafkaError, KafkaException
 from confluent_kafka.admin import NewTopic
 from fastapi import HTTPException, status
 
@@ -178,7 +179,7 @@ async def create_cassandra_table(
     )
     primary_key = "((day, key), timestamp, id)"
     create_table_query = f"""
-    CREATE TABLE IF NOT EXISTS {keyspace_name}.{table_name} (
+    CREATE TABLE IF NOT EXISTS "{keyspace_name}".{table_name} (
         {columns},
         PRIMARY KEY {primary_key}
     ) WITH CLUSTERING ORDER BY (timestamp DESC)
@@ -203,7 +204,7 @@ async def delete_cassandra_table(
         f"{get_project_by_id(project_id, organization_id).project_name}_"
         f"{get_collection_by_id(collection_id, project_id, organization_id).collection_name}"
     )
-    query = f"DROP TABLE IF EXISTS {keyspace_name}.{table_name}"
+    query = f'DROP TABLE IF EXISTS "{keyspace_name}"."{table_name}"'
     session.execute(query)
 
 
@@ -221,6 +222,13 @@ async def create_kafka_topic(organization_name: str, project_name: str, collecti
         try:
             f.result()  # The result itself is None
             print(f"Topic {topic} created successfully")
+        except KafkaException as e:
+            # A failed create can leave the topic behind; reuse it like CREATE TABLE IF NOT EXISTS
+            if e.args[0].code() == KafkaError.TOPIC_ALREADY_EXISTS:
+                continue
+            raise HTTPException(
+                status_code=500, detail=f"Failed to create Kafka topic {topic}: {str(e)}"
+            ) from e
         except Exception as e:
             print(f"Failed to create topic {topic}: {e}")
             raise HTTPException(
@@ -255,9 +263,23 @@ async def delete_kafka_topic(organization_name: str, project_name: str, collecti
         ) from e
 
 
+def table_name_is_taken(organization_id: uuid.UUID, table_name: str) -> bool:
+    """Check if a collection already uses this Cassandra table.
+
+    Project "a_b" with collection "c" and project "a" with collection "b_c" both map to "a_b_c".
+    """
+    return bool(
+        pg_fetchone(
+            "SELECT c.id FROM collection c JOIN project p ON p.id = c.project_id "
+            "WHERE c.organization_id=%s AND p.project_name || '_' || c.collection_name = %s",
+            (organization_id, table_name),
+        )
+    )
+
+
 def check_collection_exists(collection_id: uuid.UUID, project_id: uuid.UUID):
     """Check if a collection exists and return it."""
-    collection = get_collection_by_id(collection_id, project_id, get_organization_id())
+    collection = get_collection_by_id(collection_id, project_id, get_organization_id(project_id))
     if not collection:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found.")
     return collection
@@ -291,7 +313,7 @@ async def alter_cassandra_table_add_columns(
         if col in existing_cols:
             raise HTTPException(status_code=409, detail=f"Field '{col}' already exists.")
         try:
-            session.execute(f'ALTER TABLE {keyspace_name}."{table_name}" ADD "{col}" {cql_type}')
+            session.execute(f'ALTER TABLE "{keyspace_name}"."{table_name}" ADD "{col}" {cql_type}')
             added.append(col)
         except Exception as e:
             raise HTTPException(
@@ -323,7 +345,7 @@ async def alter_cassandra_table_drop_columns(
         if col not in existing_cols:
             raise HTTPException(status_code=404, detail=f"Field '{col}' does not exist.")
         try:
-            session.execute(f'ALTER TABLE {keyspace_name}."{table_name}" DROP "{col}"')
+            session.execute(f'ALTER TABLE "{keyspace_name}"."{table_name}" DROP "{col}"')
             removed.append(col)
         except Exception as e:
             raise HTTPException(
@@ -370,7 +392,7 @@ async def insert_data_into_table(
         values = list(flattened_record.values())
         # Insert the record into the table
         insert_query = f"""
-        INSERT INTO {keyspace_name}.{table_name} ({column_names})
+        INSERT INTO "{keyspace_name}".{table_name} ({column_names})
         VALUES ({placeholders})
         """
         try:

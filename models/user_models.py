@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+Role = Literal["member", "admin", "superadmin"]
+
 
 class UserRequest(BaseModel):
     """User creation or authentication request model.
@@ -21,7 +23,7 @@ class UserRequest(BaseModel):
 
     username: str
     password: str
-    role: str = "member"
+    role: Role = "member"
 
 
 class Username(BaseModel):
@@ -36,7 +38,7 @@ class Username(BaseModel):
 
 class UserRoleUpdateRequest(BaseModel):
     username: str
-    role: str
+    role: Role
 
 
 class CurrentUserResponse(BaseModel):
@@ -49,5 +51,5 @@ class CurrentUserResponse(BaseModel):
     """
 
     username: str
-    role: Literal["member", "admin", "superadmin"]
+    role: Role
     organization_id: uuid.UUID | None = None

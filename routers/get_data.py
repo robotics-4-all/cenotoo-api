@@ -1,15 +1,17 @@
 import json
 import logging
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from config import settings
+from core.filters import generate_filter_condition, or_to_in
 from core.validators import validate_cql_identifier
 from dependencies import (
     check_project_exists,
-    generate_filter_condition,
     get_organization_id,
     verify_endpoint_access,
 )
@@ -22,8 +24,6 @@ from utilities.schema_utils import unflatten_data
 logger = logging.getLogger(__name__)
 
 session = get_cassandra_session()
-
-MAX_FETCH = 10_000
 
 
 router = APIRouter(dependencies=[Depends(check_project_exists)])
@@ -51,7 +51,7 @@ class OrderBy(BaseModel):
     tags=[TAG],
     dependencies=[Depends(check_collection_exists), Depends(verify_endpoint_access)],
 )
-async def get_data_from_collection(
+def get_data_from_collection(  # not async: FastAPI then runs the blocking query in a thread
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
     attributes: list[str] = Query(None),
@@ -59,10 +59,13 @@ async def get_data_from_collection(
     order_by: str | None = Query(None),
     nested: bool = Query(True),
     offset: int = Query(0, ge=0),
-    limit: int | None = Query(None, description="Maximum number of records to return"),
+    limit: int | None = Query(None, ge=1, description="Maximum number of records to return"),
 ):
-    """Retrieve data from a collection with optional filtering and pagination."""
-    organization_id = get_organization_id()
+    """Retrieve data from a collection with optional filtering and pagination.
+
+    Returns 422 when more rows match than one request may read (`max_data_rows`).
+    """
+    organization_id = get_organization_id(project_id)
     # Get names from IDs
     organization_name = get_organization_by_id(organization_id).organization_name
     project_name = get_project_by_id(project_id, organization_id).project_name
@@ -128,10 +131,26 @@ async def get_data_from_collection(
                 status_code=422, detail=f"Attributes not in schema: {', '.join(invalid_attrs)}"
             )
 
+    order_field = None
+    descending = False
+    if order_by:
+        try:
+            order_by_dict = json.loads(order_by)
+            order_field = order_by_dict["field"]
+            descending = order_by_dict["order"].lower() == "desc"
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid order_by format") from exc
+        if order_field not in schema:
+            raise HTTPException(
+                status_code=422, detail=f"Order field '{order_field}' not in schema"
+            )
+
     # Build query
+    sort_field_is_extra = bool(attributes and order_field and order_field not in attributes)
     if attributes:
         # Quote each attribute name to handle special characters
-        quoted_attributes = [f'"{attr}"' for attr in attributes]
+        selected = [*attributes, order_field] if sort_field_is_extra else attributes
+        quoted_attributes = [f'"{attr}"' for attr in selected]
         select_clause = ", ".join(quoted_attributes)
     else:
         select_clause = "*"
@@ -144,89 +163,66 @@ async def get_data_from_collection(
             filters_list = json.loads(filters)
             for f in filters_list:
                 if f["operator"].lower() == "or":
-                    or_conditions = []
-                    for operand in f["operands"]:
-                        filter_condition = generate_filter_condition(
-                            operand["property_name"], operand["operator"], operand["property_value"]
-                        )
-                        # Only add non-empty filter conditions
-                        if filter_condition:
-                            or_conditions.append(filter_condition)
-                    # Only add OR clause if there are valid conditions
-                    if or_conditions:
-                        conditions.append(f"({' OR '.join(or_conditions)})")
-                else:
-                    filter_condition = generate_filter_condition(
-                        f["property_name"], f["operator"], f["property_value"]
-                    )
-                    # Only add non-empty filter conditions
-                    if filter_condition:
-                        conditions.append(filter_condition)
+                    f = or_to_in(f["operands"])
+                filter_condition = generate_filter_condition(
+                    f["property_name"], f["operator"], f["property_value"]
+                )
+                # Only add non-empty filter conditions
+                if filter_condition:
+                    conditions.append(filter_condition)
         except json.JSONDecodeError as exc:
             raise HTTPException(status_code=422, detail="Invalid filter format") from exc
 
     if conditions:
         query += " WHERE " + " AND ".join(conditions)
 
-    fetch_cap = min(offset + limit, MAX_FETCH) if limit is not None else MAX_FETCH
+    max_rows = settings.max_data_rows
+    too_many_rows = HTTPException(
+        status_code=422,
+        detail=(
+            f"The request needs more than {max_rows} rows, the maximum for one request. "
+            "Add filters, or use limit without order_by."
+        ),
+    )
+    if limit is not None and not order_field:
+        fetch_cap = offset + limit
+        if fetch_cap > max_rows:
+            raise too_many_rows
+    else:
+        # Sorting needs every matching row. One extra row shows that there are too many.
+        fetch_cap = max_rows + 1
     query += f" LIMIT {fetch_cap} ALLOW FILTERING"
 
     try:
         results = session.execute(query)
+        # cassandra-driver turns column names into Python identifiers: special characters
+        # become underscores, and % is removed. Map them back to the original names.
+        identifiers = str.maketrans(dict.fromkeys("-@./: $", "_") | {"%": None})
+        original_names = {col.translate(identifiers): col for col in reversed(schema)}
         # Convert results to list
         all_results = []
         for row in results:
             row_dict = {}
-            for i, column_name in enumerate(row._fields):
-                # Find the original column name from schema that matches this
-                # Python identifier
-                original_name = column_name
-                for schema_col in schema:
-                    # Convert schema column name to Python identifier format for comparison
-                    # Replace all special characters with underscores (except %
-                    # which gets removed)
-                    python_identifier = (
-                        schema_col.replace("-", "_")
-                        .replace("@", "_")
-                        # % gets completely removed, not replaced with _
-                        .replace("%", "")
-                        .replace(".", "_")
-                        .replace("/", "_")
-                        .replace(":", "_")  # Add colon support
-                        .replace(" ", "_")  # Add space support
-                        .replace("$", "_")
-                    )
-                    if python_identifier == column_name:
-                        original_name = schema_col
-                        break
+            for column_name, value in zip(row._fields, row, strict=True):
                 # Convert DECIMAL values to float for better JSON serialization
-                value = row[i]
-                if hasattr(value, "__class__") and "Decimal" in value.__class__.__name__:
+                if isinstance(value, Decimal):
                     value = float(value)
-                row_dict[original_name] = value
+                row_dict[original_names.get(column_name, column_name)] = value
             all_results.append(row_dict)
 
+        if len(all_results) > max_rows:
+            raise too_many_rows
+
         # Handle ordering in Python BEFORE applying limit
-        if order_by:
-            try:
-                order_by_dict = json.loads(order_by)
-                if order_by_dict["field"] not in schema:
-                    raise HTTPException(
-                        status_code=422,
-                        detail=f"Order field '{order_by_dict['field']}' not in schema",
-                    )
-                field = order_by_dict["field"]
-
-                def sort_key(x: dict, f: str = field):  # type: ignore[assignment]
-                    val = x.get(f)
-                    return val if val is not None else ""
-
-                all_results.sort(
-                    key=sort_key,  # type: ignore[arg-type]
-                    reverse=(order_by_dict["order"].lower() == "desc"),
-                )
-            except json.JSONDecodeError as exc:
-                raise HTTPException(status_code=422, detail="Invalid order_by format") from exc
+        if order_field:
+            # Empty values sort as the lowest, so they never push out real ones in "desc"
+            all_results.sort(
+                key=lambda x: (x.get(order_field) is not None, x.get(order_field)),
+                reverse=descending,
+            )
+            if sort_field_is_extra:
+                for item in all_results:
+                    item.pop(order_field, None)
 
         total_count = len(all_results)
         all_results = all_results[offset:]

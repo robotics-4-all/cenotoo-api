@@ -171,5 +171,9 @@ cython_debug/
 .github/workflows/cicd.yml
 
 .matrixx/
+# graphify knowledge graph output
 graphify-out/
+
+# Local development only
+docker-compose.override.yml
 local-dev/

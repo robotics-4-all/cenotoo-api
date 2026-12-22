@@ -37,7 +37,7 @@ TAG = "Cross-Collection Jobs"
     dependencies=[Depends(verify_endpoint_access)],
 )
 async def get_schema(project_id: uuid.UUID):
-    return await get_cross_collection_schema_service(get_organization_id(), project_id)
+    return await get_cross_collection_schema_service(get_organization_id(project_id), project_id)
 
 
 @router.post(
@@ -47,7 +47,9 @@ async def get_schema(project_id: uuid.UUID):
     dependencies=[Depends(verify_master_access)],
 )
 async def create_job(project_id: uuid.UUID, job: CrossCollectionJobRequest):
-    return await create_cross_collection_job_service(get_organization_id(), project_id, job)
+    return await create_cross_collection_job_service(
+        get_organization_id(project_id), project_id, job
+    )
 
 
 @router.get(
@@ -96,7 +98,9 @@ async def delete_job(project_id: uuid.UUID, job_id: uuid.UUID):
     dependencies=[Depends(verify_master_access)],
 )
 async def restart_job(project_id: uuid.UUID, job_id: uuid.UUID):
-    return await restart_cross_collection_job_service(get_organization_id(), project_id, job_id)
+    return await restart_cross_collection_job_service(
+        get_organization_id(project_id), project_id, job_id
+    )
 
 
 @router.get(

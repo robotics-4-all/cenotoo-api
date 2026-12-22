@@ -41,7 +41,6 @@ def _override_settings(monkeypatch):
             cassandra_contact_points="localhost",
             cassandra_port=9042,
             cassandra_keyspace="test_metadata",
-            organization_id=_test_org_id,
             cors_origins="*",
         ),
     )
@@ -141,6 +140,7 @@ def _patch_kafka():
     """Patch Kafka so no test connects to a real broker."""
     mock_admin = MagicMock()
     mock_producer = MagicMock()
+    mock_producer.flush.return_value = 0
 
     with (
         patch("utilities.kafka_connector.get_kafka_admin_client", return_value=mock_admin),
@@ -203,11 +203,14 @@ def client(mock_cassandra_session, test_user):
         get_organization_id,
         get_project_caller,
         get_project_for_caller,
+        get_selected_organization_id,
+        verify_admin,
         verify_admin_or_master_key,
         verify_endpoint_access,
+        verify_jwt_or_master_key,
         verify_master_access,
+        verify_project_access,
         verify_superadmin,
-        verify_user_belongs_to_organization,
         verify_write_access,
     )
     from main import app
@@ -217,13 +220,16 @@ def client(mock_cassandra_session, test_user):
 
     app.dependency_overrides[get_current_user_from_jwt] = lambda: test_user
     app.dependency_overrides[get_organization_id] = lambda: org_uuid
-    app.dependency_overrides[verify_user_belongs_to_organization] = lambda: test_user
+    app.dependency_overrides[get_selected_organization_id] = lambda: org_uuid
+    app.dependency_overrides[verify_project_access] = lambda: test_user
+    app.dependency_overrides[verify_admin] = lambda: test_user
     app.dependency_overrides[verify_superadmin] = lambda: test_user
     app.dependency_overrides[verify_endpoint_access] = lambda: True
     app.dependency_overrides[verify_master_access] = lambda: True
     app.dependency_overrides[verify_write_access] = lambda: True
     app.dependency_overrides[get_project_caller] = lambda: ProjectCaller(user=test_user)
     app.dependency_overrides[verify_admin_or_master_key] = lambda: ProjectCaller(user=test_user)
+    app.dependency_overrides[verify_jwt_or_master_key] = lambda: ProjectCaller(user=test_user)
 
     OrgRow = namedtuple(
         "OrgRow", ["id", "organization_name", "description", "tags", "creation_date"]

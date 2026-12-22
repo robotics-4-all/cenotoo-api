@@ -329,7 +329,7 @@ class TestFetchProjectKeysByCategoryService:
         result = await fetch_project_keys_by_category_service(_project_id, "read")
 
         assert len(result) == 1
-        assert result[0].api_key == "a" * 64
+        assert result[0].id == mock_fetch.return_value[0].id
         assert result[0].key_type == "read"
         assert result[0].scope == "legacy"
         mock_fetch.assert_called_once_with(_project_id, "read")
@@ -375,6 +375,7 @@ class TestRegenerateKeyService:
             _project_id, RegenerateKeyRequest(key_value="a" * 64), actor
         )
 
+        assert result.id == existing.id
         assert result.api_key == "b" * 64
         assert result.key_type == "read"
         mock_get_key.assert_called_once_with("a" * 64, _project_id)
@@ -485,7 +486,7 @@ class TestCreateUserService:
         mock_hash.return_value = "$2b$12$hashed_new"
 
         data = UserRequest(username="newuser", password="Secret123!")
-        result = await create_user_service(_org_id, data)
+        result = await create_user_service(_org_id, data, _make_user_row(role="superadmin"))
 
         assert result["message"] == "User created successfully"
         assert "user_id" in result
@@ -503,7 +504,7 @@ class TestCreateUserService:
         data = UserRequest(username="bad$user", password="secret")
 
         with pytest.raises(HTTPException) as exc_info:
-            await create_user_service(_org_id, data)
+            await create_user_service(_org_id, data, _make_user_row(role="superadmin"))
         assert exc_info.value.status_code == 400
 
     @patch("services.user_service.get_user_by_username")
@@ -519,7 +520,7 @@ class TestCreateUserService:
         data = UserRequest(username="existing", password="secret")
 
         with pytest.raises(HTTPException) as exc_info:
-            await create_user_service(_org_id, data)
+            await create_user_service(_org_id, data, _make_user_row(role="superadmin"))
         assert exc_info.value.status_code == 409
 
 
@@ -672,3 +673,4 @@ class TestGetAllUsersService:
         assert "users" in result
         assert len(result["users"]) == 2
         mock_get_all.assert_awaited_once_with(_org_id)
+

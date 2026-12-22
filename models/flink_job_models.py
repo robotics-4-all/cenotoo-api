@@ -1,9 +1,9 @@
 """Flink job data models."""
 
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 CROSS_COLLECTION_SENTINEL = uuid.UUID("00000000-0000-0000-0000-000000000000")
 
@@ -25,10 +25,20 @@ Metric = Literal[
 JobStatus = Literal["RUNNING", "CANCELLED", "ERROR", "PENDING"]
 
 
+def _reject_hints(sql: str) -> str:
+    """Flink hints can point a table at another Kafka topic, so at another project's data."""
+    if "/*+" in sql:
+        raise ValueError("SQL hints (/*+ ... */) are not allowed")
+    return sql
+
+
+JobSql = Annotated[str, Field(min_length=10), AfterValidator(_reject_hints)]
+
+
 class GuidedJobRequest(BaseModel):
     """Request model for creating a guided Flink aggregation job."""
 
-    attribute: str
+    attribute: str = Field(pattern=r"^[\w$]+$")  # becomes part of the job's SQL
     metric: Metric
     window_type: WindowType = "tumbling"
     window_size: int = Field(gt=0)
@@ -66,7 +76,7 @@ class CustomJobRequest(BaseModel):
     """Request model for creating a custom Flink SQL job."""
 
     name: str = Field(min_length=1, max_length=100)
-    sql: str = Field(min_length=10)
+    sql: JobSql
 
 
 class CustomSchemaResponse(BaseModel):
@@ -99,7 +109,7 @@ class FlinkJobResultsResponse(BaseModel):
 class CrossCollectionJobRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     collection_ids: list[uuid.UUID] = Field(min_length=2)
-    sql: str = Field(min_length=10)
+    sql: JobSql
 
 
 class CrossCollectionJobResponse(BaseModel):

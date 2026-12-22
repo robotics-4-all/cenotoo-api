@@ -211,10 +211,15 @@ class TestDeleteCollectionService:
         mock_get_org.return_value = _make_org_row()
         mock_get_proj.return_value = _make_project_row()
         mock_get_coll.return_value = _make_collection_row()
+        order = []
+        mock_del_topic.side_effect = lambda *_: order.append("topic")
+        mock_del_table.side_effect = lambda *_: order.append("table")
 
         result = await delete_collection_service(_org_id, _project_id, _collection_id)
 
         assert result["message"] == "Collection deleted successfully"
+        # Topic first, so the writer stops getting messages for the dropped table
+        assert order == ["topic", "table"]
         mock_del_table.assert_awaited_once()
         mock_del_topic.assert_awaited_once()
         mock_del_db.assert_awaited_once()

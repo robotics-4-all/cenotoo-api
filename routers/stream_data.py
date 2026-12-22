@@ -71,7 +71,7 @@ async def stream_collection_data(
     project_id: uuid.UUID,
     collection_id: uuid.UUID,
 ):
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
     organization_name = get_organization_by_id(organization_id).organization_name
     project_name = get_project_by_id(project_id, organization_id).project_name
     collection_name = get_collection_by_id(

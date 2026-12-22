@@ -65,7 +65,7 @@ async def delete_data_from_collection(
 
     Note: This endpoint requires a master API key for authorization.
     """
-    organization_id = get_organization_id()
+    organization_id = get_organization_id(project_id)
 
     # Get names from IDs
     organization_name = get_organization_by_id(organization_id).organization_name

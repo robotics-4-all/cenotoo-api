@@ -2,7 +2,7 @@
 
 This module provides API endpoints for creating, updating, deleting,
 and retrieving projects within organizations. Every endpoint accepts a JWT
-or an API key; only organization-scoped master keys may change projects.
+or an API key; only organization-scoped master keys or admins may create/delete projects.
 """
 
 import uuid
@@ -10,13 +10,15 @@ import uuid
 from fastapi import APIRouter, Depends, Query
 
 from dependencies import (
+    ADMIN_ROLES,
     ProjectCaller,
-    get_organization_id,
     get_project_caller,
     get_project_for_caller,
+    get_selected_organization_id,
     is_scoped_master,
     select_master_key_organization,
     verify_admin_or_master_key,
+    verify_jwt_or_master_key,
 )
 from models.common import PaginatedResponse
 from models.project_models import ProjectCreateRequest, ProjectResponse, ProjectUpdateRequest
@@ -39,12 +41,11 @@ async def create_project(
     organization_id: uuid.UUID | None = None,
     caller: ProjectCaller = Depends(verify_admin_or_master_key),
 ):
-    """Create a new project in the organization.
+    """Create a new project in the organization. Requires admin privileges or a scoped master key.
 
     Args:
         project_data: Project creation request with name, description, and tags.
-        organization_id: Target organization for scoped master keys; required
-            when the key is granted several organizations. Ignored for JWT callers.
+        organization_id: Target organization for superadmins or scoped master keys.
         caller: The authenticated JWT user or scoped master key.
 
     Returns:
@@ -53,14 +54,14 @@ async def create_project(
     if caller.principal is not None:
         target_organization_id = select_master_key_organization(caller.principal, organization_id)
     else:
-        target_organization_id = get_organization_id()
+        target_organization_id = get_selected_organization_id(organization_id, caller.user)
     return await create_project_service(target_organization_id, project_data)
 
 
 @router.put(
     "/projects/{project_id}",
     tags=[TAG],
-    dependencies=[Depends(verify_admin_or_master_key), Depends(get_project_for_caller)],
+    dependencies=[Depends(verify_jwt_or_master_key), Depends(get_project_for_caller)],
 )
 async def update_project(
     project_id: uuid.UUID,
@@ -87,7 +88,7 @@ async def update_project(
 async def delete_project(
     project_id: uuid.UUID,
 ):
-    """Delete a project.
+    """Delete a project. Requires admin privileges or a scoped master key.
 
     Args:
         project_id: UUID of the project to delete.
@@ -103,19 +104,23 @@ async def delete_project(
 async def get_all_projects(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
+    organization_id: uuid.UUID | None = None,
     caller: ProjectCaller = Depends(get_project_caller),
 ):
     """Retrieve the projects the caller reaches, with pagination.
 
-    JWT callers get the deployment organization's projects, scoped master keys
-    the projects of their granted organizations, other keys their own projects.
+    JWT admins get all projects in the selected organization; JWT members get
+    the projects assigned to them. Scoped master keys get the projects of their
+    granted organizations; other keys get their own projects.
     """
     if caller.principal is None:
-        all_projects = await get_all_projects_service(get_organization_id())
+        target_org_id = get_selected_organization_id(organization_id, caller.user)
+        user_id = None if caller.user.role in ADMIN_ROLES else caller.user.id
+        all_projects = await get_all_projects_service(target_org_id, user_id)
     elif is_scoped_master(caller.principal):
         all_projects = []
-        for organization_id in caller.principal.organization_ids:
-            all_projects.extend(await get_all_projects_service(organization_id))
+        for org_id in caller.principal.organization_ids:
+            all_projects.extend(await get_all_projects_service(org_id))
     else:
         rows = await get_api_key_projects_from_db(caller.principal.key_id)
         all_projects = [await get_project_by_id_service(row) for row in rows]
@@ -132,9 +137,9 @@ async def get_project_by_id(project=Depends(get_project_for_caller)):
     """Retrieve a specific project by its ID.
 
     Args:
-        project: The project object from dependency.
+        project: Project object retrieved via dependency injection.
 
     Returns:
-        Project information.
+        Project information including id, name, description, tags, and creation date.
     """
     return await get_project_by_id_service(project)
