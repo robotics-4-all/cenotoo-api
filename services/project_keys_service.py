@@ -133,8 +133,7 @@ async def create_project_key_service(
             key_data.key_type,
             project.organization_id,
             project.id,
-            manager.actor_user_id,
-            manager.actor_key_id,
+            (manager.actor_user_id, manager.actor_key_id),
         )
         return _response_from_key(project.id, secret, key)
     request = ScopedKeyCreateRequest(

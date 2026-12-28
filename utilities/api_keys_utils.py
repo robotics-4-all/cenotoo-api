@@ -94,19 +94,17 @@ def _in_transaction(work):
         release_pg_conn(conn)
 
 
-def _key_view_params(
-    key_id: uuid.UUID | None = None,
-    organization_id: uuid.UUID | None = None,
-    key_type: str | None = None,
-    key_status: str = "all",
-    include_legacy: bool = True,
-    allowed_org_ids: frozenset | None = None,
-) -> tuple:
+def _key_view_params(key_id: uuid.UUID | None = None, **filters) -> tuple:
     """Build the bind parameters for KEY_VIEW_QUERY; ``None`` disables a filter.
 
     ``allowed_org_ids`` restricts the result to read/write keys reaching one of
     those organizations (the scope of a scoped master key).
     """
+    organization_id = filters.get("organization_id")
+    key_type = filters.get("key_type")
+    key_status = filters.get("key_status", "all")
+    include_legacy = filters.get("include_legacy", True)
+    allowed_org_ids = filters.get("allowed_org_ids")
     organization = str(organization_id) if organization_id is not None else None
     allowed = (
         sorted(str(org_id) for org_id in allowed_org_ids) if allowed_org_ids is not None else None

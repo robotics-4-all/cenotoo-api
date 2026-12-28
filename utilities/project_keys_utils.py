@@ -322,8 +322,9 @@ def _lock_managed_key(cur, key_id: uuid.UUID):
     return key
 
 
-def _audit_managed(cur, key_id, action, actor_user_id, actor_key_id, details=None):
+def _audit_managed(cur, key_id, action, actor, details=None):
     """Write one api_key_audit row naming the acting user and/or key."""
+    actor_user_id, actor_key_id = actor
     cur.execute(
         "INSERT INTO api_key_audit (api_key_id, action, actor_user_id, actor_key_id, details) "
         "VALUES (%s, %s, %s, %s, %s)",
@@ -342,8 +343,7 @@ def create_managed_project_key(
     key_type: str,
     organization_id: uuid.UUID,
     project_id: uuid.UUID,
-    actor_user_id: uuid.UUID | None,
-    actor_key_id: uuid.UUID | None,
+    actor: tuple[uuid.UUID | None, uuid.UUID | None],
 ) -> tuple[str, dict]:
     """Create a scoped read/write key granted one project.
 
@@ -355,6 +355,7 @@ def create_managed_project_key(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Master keys can only create read/write keys",
         )
+    actor_user_id, _ = actor
     secret = secrets.token_urlsafe(32)
 
     def work(cur):
@@ -374,7 +375,7 @@ def create_managed_project_key(
             "organization_id": str(organization_id),
             "project_ids": [str(project_id)],
         }
-        _audit_managed(cur, key_id, "create", actor_user_id, actor_key_id, details)
+        _audit_managed(cur, key_id, "create", actor, details)
         return _fetch_managed_key(cur, key_id)
 
     return secret, _run_managed_write(work)
@@ -397,7 +398,7 @@ def regenerate_managed_key(
         cur.execute(
             "UPDATE api_keys SET api_key = %s WHERE id = %s", (hash_api_key(secret), key_id)
         )
-        _audit_managed(cur, key_id, "regenerate", actor_user_id, actor_key_id)
+        _audit_managed(cur, key_id, "regenerate", (actor_user_id, actor_key_id))
         return _fetch_managed_key(cur, key_id)
 
     return secret, _run_managed_write(work)
@@ -416,7 +417,7 @@ def delete_managed_key(
         key = _lock_managed_key(cur, key_id)
         cur.execute("DELETE FROM api_keys WHERE id = %s", (key_id,))
         _audit_managed(
-            cur, key_id, "delete", actor_user_id, actor_key_id, {"key_type": key.key_type}
+            cur, key_id, "delete", (actor_user_id, actor_key_id), {"key_type": key.key_type}
         )
 
     _run_managed_write(work)

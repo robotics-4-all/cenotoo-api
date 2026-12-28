@@ -976,16 +976,13 @@ class TestMasterScopedCreate:
         get_conn.assert_not_called()
 
 
-class TestAuditActorKey:
-    """Audit listings expose the acting key."""
+def test_list_key_audit_selects_actor_key_id(fake_conn):
+    """actor_key_id is read back alongside actor_user_id."""
+    from utilities.api_keys_utils import list_key_audit
 
-    def test_list_key_audit_selects_actor_key_id(self, fake_conn):
-        """actor_key_id is read back alongside actor_user_id."""
-        from utilities.api_keys_utils import list_key_audit
+    _, cursor = fake_conn
+    cursor.fetchall.return_value = []
 
-        _, cursor = fake_conn
-        cursor.fetchall.return_value = []
+    list_key_audit(uuid.uuid4())
 
-        list_key_audit(uuid.uuid4())
-
-        assert "actor_key_id" in cursor.execute.call_args.args[0]
+    assert "actor_key_id" in cursor.execute.call_args.args[0]

@@ -105,10 +105,11 @@ def managed_writes():
         yield MagicMock(create=create, regenerate=regenerate, delete=delete)
 
 
+@pytest.mark.usefixtures("project_orgs")
 class TestProjectOutsideGrants:
     """A project of an organization the master key is not granted is a 404."""
 
-    async def test_list_is_404(self, project_orgs):
+    async def test_list_is_404(self):
         """Listing keys of an ORG_B project looks like a missing project."""
         from services.project_keys_service import fetch_project_keys_by_category_service
 
@@ -136,7 +137,7 @@ class TestProjectOutsideGrants:
         superadmin_writes.create.assert_not_called()
 
     @pytest.mark.parametrize("operation", ["regenerate_by_id", "delete_by_id"])
-    async def test_by_id_is_404(self, project_orgs, managed_writes, operation):
+    async def test_by_id_is_404(self, managed_writes, operation):
         """By-id operations on an ORG_B project look like a missing project."""
         from services import project_keys_service
 
@@ -155,7 +156,7 @@ class TestProjectOutsideGrants:
         managed_writes.regenerate.assert_not_called()
         managed_writes.delete.assert_not_called()
 
-    async def test_delete_keys_is_404(self, project_orgs, managed_writes):
+    async def test_delete_keys_is_404(self, managed_writes):
         """Bulk delete on an ORG_B project looks like a missing project."""
         from services.project_keys_service import delete_keys_by_category_service
 
@@ -165,10 +166,11 @@ class TestProjectOutsideGrants:
         managed_writes.delete.assert_not_called()
 
 
+@pytest.mark.usefixtures("project_orgs")
 class TestEscalationPathsBlocked:
     """The four paths that reach master keys are closed for master callers."""
 
-    async def test_list_excludes_master_keys(self, project_orgs):
+    async def test_list_excludes_master_keys(self):
         """Path 1: the key list never shows master keys."""
         from services.project_keys_service import fetch_project_keys_by_category_service
 
@@ -181,7 +183,7 @@ class TestEscalationPathsBlocked:
 
         assert [key.id for key in result] == [read.id, write.id]
 
-    async def test_list_master_category_is_empty(self, project_orgs):
+    async def test_list_master_category_is_empty(self):
         """Path 1: asking for master keys returns nothing."""
         from services.project_keys_service import fetch_project_keys_by_category_service
 
@@ -194,7 +196,7 @@ class TestEscalationPathsBlocked:
         assert result == []
 
     @pytest.mark.parametrize("operation", ["regenerate_by_id", "delete_by_id"])
-    async def test_by_id_master_key_is_404(self, project_orgs, managed_writes, operation):
+    async def test_by_id_master_key_is_404(self, managed_writes, operation):
         """Path 2: a master key reaching the project is not found by id."""
         from services import project_keys_service
 
@@ -216,7 +218,7 @@ class TestEscalationPathsBlocked:
         managed_writes.delete.assert_not_called()
 
     @pytest.mark.parametrize("operation", ["regenerate", "delete"])
-    async def test_by_value_master_key_is_404(self, project_orgs, managed_writes, operation):
+    async def test_by_value_master_key_is_404(self, managed_writes, operation):
         """Path 3: a master key found by value is not found."""
         from models.project_keys_models import DeleteKeyRequest, RegenerateKeyRequest
         from services import project_keys_service
@@ -238,7 +240,7 @@ class TestEscalationPathsBlocked:
         managed_writes.regenerate.assert_not_called()
         managed_writes.delete.assert_not_called()
 
-    async def test_delete_master_category_is_403(self, project_orgs, managed_writes):
+    async def test_delete_master_category_is_403(self, managed_writes):
         """Path 4: bulk-deleting master keys is refused."""
         from services.project_keys_service import delete_keys_by_category_service
 
@@ -251,7 +253,7 @@ class TestEscalationPathsBlocked:
         mock_fetch.assert_not_called()
         managed_writes.delete.assert_not_called()
 
-    async def test_delete_all_spares_master_keys(self, project_orgs, managed_writes):
+    async def test_delete_all_spares_master_keys(self, managed_writes):
         """Path 4: bulk-deleting all keys deletes only read/write keys."""
         from services.project_keys_service import delete_keys_by_category_service
 
@@ -279,6 +281,7 @@ class TestEscalationPathsBlocked:
         managed_writes.create.assert_not_called()
 
 
+@pytest.mark.usefixtures("project_orgs")
 class TestGrantedProjectHappyPath:
     """MASTER_A manages read/write keys of an ORG_A project, audited by key id."""
 
@@ -298,11 +301,11 @@ class TestGrantedProjectHappyPath:
         assert result.id == key_id
         assert result.api_key == "secret"
         managed_writes.create.assert_called_once_with(
-            "proj-write", "write", ORG_A, PROJECT_A1, None, MASTER_A_KEY_ID
+            "proj-write", "write", ORG_A, PROJECT_A1, (None, MASTER_A_KEY_ID)
         )
         superadmin_writes.create.assert_not_called()
 
-    async def test_regenerate_write_key_by_id(self, project_orgs, managed_writes):
+    async def test_regenerate_write_key_by_id(self, managed_writes):
         """A write key reaching the project is regenerated, audited by the acting key."""
         from services.project_keys_service import regenerate_key_by_id_service
 
@@ -314,7 +317,7 @@ class TestGrantedProjectHappyPath:
         assert result.api_key == "new-secret"
         managed_writes.regenerate.assert_called_once_with(row.id, None, MASTER_A_KEY_ID)
 
-    async def test_delete_write_key_by_id(self, project_orgs, managed_writes):
+    async def test_delete_write_key_by_id(self, managed_writes):
         """A write key reaching the project is deleted, audited by the acting key."""
         from services.project_keys_service import delete_key_by_id_service
 
@@ -325,7 +328,7 @@ class TestGrantedProjectHappyPath:
         assert result == {"message": "Key deleted successfully."}
         managed_writes.delete.assert_called_once_with(row.id, None, MASTER_A_KEY_ID)
 
-    async def test_regenerate_read_key_by_value(self, project_orgs, managed_writes):
+    async def test_regenerate_read_key_by_value(self, managed_writes):
         """A read key found by value is regenerated."""
         from models.project_keys_models import RegenerateKeyRequest
         from services.project_keys_service import regenerate_key_service
@@ -426,7 +429,7 @@ class TestManagedKeyWrites:
         ]
 
         secret, key = create_managed_project_key(
-            "proj-write", "write", ORG_A, PROJECT_A1, None, MASTER_A_KEY_ID
+            "proj-write", "write", ORG_A, PROJECT_A1, (None, MASTER_A_KEY_ID)
         )
 
         insert = cursor.execute.call_args_list[0]

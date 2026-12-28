@@ -254,7 +254,7 @@ class TestScopedMasterKey:
         assert resp.status_code == 200
         assert resp.json()["api_key"] == SECRET
         assert resp.json()["key_type"] == key_type
-        name, created_type, org_id, project_id, actor_user, actor_key = mock_create.call_args[0]
+        name, created_type, org_id, project_id, (actor_user, actor_key) = mock_create.call_args[0]
         assert (name, created_type, org_id, project_id) == (
             f"proj-{key_type}",
             key_type,
