@@ -9,9 +9,16 @@ import logging
 import secrets
 import uuid
 
+import psycopg2.extras
 from fastapi import HTTPException, status
 
-from utilities.postgres_connector import pg_execute, pg_fetchall, pg_fetchone
+from utilities.postgres_connector import (
+    get_pg_conn,
+    pg_execute,
+    pg_fetchall,
+    pg_fetchone,
+    release_pg_conn,
+)
 
 
 def generate_key() -> str:
@@ -258,3 +265,158 @@ def get_project_key_by_value(key_value: str, project_id: uuid.UUID):
     if not key:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Key not found")
     return key
+
+
+def get_project_organization_id(project_id: uuid.UUID) -> uuid.UUID | None:
+    """Return the organization owning the project, or None if it does not exist."""
+    project = pg_fetchone("SELECT organization_id FROM project WHERE id=%s", (project_id,))
+    return project.organization_id if project else None
+
+
+# Key writes on behalf of a scoped master key. They mirror the superadmin helpers
+# of utilities.api_keys_utils, but re-check under the row lock that the target is
+# a read/write key and record the acting key in api_key_audit.actor_key_id.
+
+MANAGED_KEY_TYPES = ("read", "write")
+
+MANAGED_KEY_VIEW_QUERY = """
+    SELECT k.id, k.name, k.key_type, k.created_at,
+           CASE WHEN k.project_id IS NOT NULL THEN 'legacy' ELSE 'scoped' END AS scope,
+           CASE
+               WHEN k.revoked_at IS NOT NULL THEN 'revoked'
+               WHEN k.expires_at IS NOT NULL AND k.expires_at <= now() THEN 'expired'
+               ELSE 'active'
+           END AS status
+    FROM api_keys k WHERE k.id = %s
+"""
+
+
+def _run_managed_write(work):
+    """Run ``work(cursor)`` in one transaction; non-HTTP errors become a 500."""
+    conn = get_pg_conn()
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.NamedTupleCursor) as cur:
+            result = work(cur)
+        conn.commit()
+        return result
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        logging.error("Managed key operation failed (%s)", type(e).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="API key operation failed",
+        ) from e
+    finally:
+        release_pg_conn(conn)
+
+
+def _lock_managed_key(cur, key_id: uuid.UUID):
+    """Lock a read/write key for update; any other key is reported as not found."""
+    cur.execute("SELECT id, key_type, revoked_at FROM api_keys WHERE id = %s FOR UPDATE", (key_id,))
+    key = cur.fetchone()
+    if key is None or key.key_type not in MANAGED_KEY_TYPES:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found")
+    return key
+
+
+def _audit_managed(cur, key_id, action, actor_user_id, actor_key_id, details=None):
+    """Write one api_key_audit row naming the acting user and/or key."""
+    cur.execute(
+        "INSERT INTO api_key_audit (api_key_id, action, actor_user_id, actor_key_id, details) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        (key_id, action, actor_user_id, actor_key_id, psycopg2.extras.Json(details or {})),
+    )
+
+
+def _fetch_managed_key(cur, key_id: uuid.UUID) -> dict:
+    """Return the key fields used by ProjectKeyResponse."""
+    cur.execute(MANAGED_KEY_VIEW_QUERY, (key_id,))
+    return cur.fetchone()._asdict()
+
+
+def create_managed_project_key(
+    name: str,
+    key_type: str,
+    organization_id: uuid.UUID,
+    project_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    actor_key_id: uuid.UUID | None,
+) -> tuple[str, dict]:
+    """Create a scoped read/write key granted one project.
+
+    Returns:
+        Tuple of (raw secret, key dict).
+    """
+    if key_type not in MANAGED_KEY_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Master keys can only create read/write keys",
+        )
+    secret = secrets.token_urlsafe(32)
+
+    def work(cur):
+        cur.execute(
+            "INSERT INTO api_keys (api_key, key_type, name, organization_id, created_by) "
+            "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (hash_api_key(secret), key_type, name, organization_id, actor_user_id),
+        )
+        key_id = cur.fetchone().id
+        cur.execute(
+            "INSERT INTO api_key_projects (api_key_id, project_id) VALUES (%s, %s) "
+            "ON CONFLICT DO NOTHING",
+            (key_id, project_id),
+        )
+        details = {
+            "key_type": key_type,
+            "organization_id": str(organization_id),
+            "project_ids": [str(project_id)],
+        }
+        _audit_managed(cur, key_id, "create", actor_user_id, actor_key_id, details)
+        return _fetch_managed_key(cur, key_id)
+
+    return secret, _run_managed_write(work)
+
+
+def regenerate_managed_key(
+    key_id: uuid.UUID, actor_user_id: uuid.UUID | None, actor_key_id: uuid.UUID | None
+) -> tuple[str, dict]:
+    """Replace the secret of a read/write key.
+
+    Raises:
+        HTTPException: 404 unknown or master key, 409 revoked key.
+    """
+    secret = secrets.token_urlsafe(32)
+
+    def work(cur):
+        key = _lock_managed_key(cur, key_id)
+        if key.revoked_at is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="API key is revoked")
+        cur.execute(
+            "UPDATE api_keys SET api_key = %s WHERE id = %s", (hash_api_key(secret), key_id)
+        )
+        _audit_managed(cur, key_id, "regenerate", actor_user_id, actor_key_id)
+        return _fetch_managed_key(cur, key_id)
+
+    return secret, _run_managed_write(work)
+
+
+def delete_managed_key(
+    key_id: uuid.UUID, actor_user_id: uuid.UUID | None, actor_key_id: uuid.UUID | None
+) -> None:
+    """Hard-delete a read/write key; the audit row outlives it.
+
+    Raises:
+        HTTPException: 404 unknown or master key.
+    """
+
+    def work(cur):
+        key = _lock_managed_key(cur, key_id)
+        cur.execute("DELETE FROM api_keys WHERE id = %s", (key_id,))
+        _audit_managed(
+            cur, key_id, "delete", actor_user_id, actor_key_id, {"key_type": key.key_type}
+        )
+
+    _run_managed_write(work)

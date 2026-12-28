@@ -1,17 +1,31 @@
-"""Tests for routers/api_keys.py — superadmin API key management endpoints."""
+"""Tests for routers/api_keys.py — superadmin and scoped master key management endpoints."""
 # pylint: disable=redefined-outer-name,import-outside-toplevel
 
 import uuid
 from collections import namedtuple
 from datetime import UTC, datetime
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
 
-ORG_A = uuid.uuid4()
-ORG_B = uuid.uuid4()
-PROJECT_A1 = uuid.uuid4()
+from tests.routers.test_project_master_key import (
+    MASTER_A_SECRET,
+    MASTER_AB_SECRET,
+    MASTER_NONE_SECRET,
+)
+from tests.test_key_authorization import (
+    LEGACY_SECRET,
+    ORG_A,
+    ORG_B,
+    PROJECT_A1,
+    PROJECT_A2,
+    SCOPED_READ_SECRET,
+    SCOPED_WRITE_SECRET,
+    FakeKeyStore,
+)
+
 SECRET = "raw-secret-shown-once"
 HASH = "f" * 64
 
@@ -38,55 +52,218 @@ def key_row(**overrides):
     return row
 
 
+JWT_USERS = {
+    "root": SimpleNamespace(id=uuid.uuid4(), username="root", role="superadmin"),
+    "alice": SimpleNamespace(id=uuid.uuid4(), username="alice", role="admin"),
+}
+
+
 @pytest.fixture
-def no_superadmin_override(client):
-    """Drop the conftest superadmin bypass so the real dependency runs."""
-    from dependencies import verify_superadmin
+def key_store():
+    """Fake key store plus JWT users so the real auth dependencies run."""
+    fake = FakeKeyStore()
+    fake.add(LEGACY_SECRET, "master", project_id=PROJECT_A1)
+    fake.add(SCOPED_READ_SECRET, "read", organization_id=ORG_A, projects=[PROJECT_A1])
+    fake.add(SCOPED_WRITE_SECRET, "write", organization_id=ORG_A, projects=[PROJECT_A2])
+    fake.add(MASTER_A_SECRET, "master", orgs=[ORG_A])
+    fake.add(MASTER_AB_SECRET, "master", orgs=[ORG_A, ORG_B])
+    fake.add(MASTER_NONE_SECRET, "master", orgs=[])
+    with (
+        patch("dependencies.pg_fetchone", side_effect=fake.fetchone),
+        patch("dependencies.pg_execute", side_effect=fake.execute),
+        patch("dependencies.verify_jwt_token", side_effect=lambda token: token),
+        patch("dependencies.get_user_by_username", side_effect=JWT_USERS.get),
+    ):
+        yield fake
+
+
+@pytest.fixture
+def real_auth(key_store):
+    """TestClient with the conftest auth overrides removed; restored afterwards."""
+    from fastapi.testclient import TestClient
+
     from main import app
 
-    app.dependency_overrides.pop(verify_superadmin, None)
-    return client
+    del key_store
+    saved = dict(app.dependency_overrides)
+    app.dependency_overrides.clear()
+    try:
+        with TestClient(app, raise_server_exceptions=False) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(saved)
+
+
+def _key_view():
+    return key_row()
+
+
+# (route id, method, path template, json body, patched utility, return value factory)
+MANAGER_ROUTES = [
+    ("list", "GET", "/api-keys", None, "list_api_keys", lambda: []),
+    (
+        "create",
+        "POST",
+        "/api-keys",
+        {"name": "x", "key_type": "read", "organization_id": str(ORG_A)},
+        "create_api_key",
+        lambda: (SECRET, key_row()),
+    ),
+    ("get", "GET", "/api-keys/{kid}", None, "get_api_key", _key_view),
+    ("update", "PATCH", "/api-keys/{kid}", {"name": "n"}, "update_api_key", _key_view),
+    ("delete", "DELETE", "/api-keys/{kid}", None, "delete_api_key", lambda: None),
+    (
+        "set-projects",
+        "PUT",
+        "/api-keys/{kid}/projects",
+        {"project_ids": [str(PROJECT_A1)]},
+        "set_key_projects",
+        _key_view,
+    ),
+    (
+        "add-project",
+        "POST",
+        f"/api-keys/{{kid}}/projects/{PROJECT_A1}",
+        None,
+        "add_key_project",
+        _key_view,
+    ),
+    (
+        "remove-project",
+        "DELETE",
+        f"/api-keys/{{kid}}/projects/{PROJECT_A1}",
+        None,
+        "remove_key_project",
+        _key_view,
+    ),
+    (
+        "regenerate",
+        "POST",
+        "/api-keys/{kid}/regenerate",
+        None,
+        "regenerate_api_key",
+        lambda: (SECRET, key_row()),
+    ),
+    ("revoke", "POST", "/api-keys/{kid}/revoke", None, "revoke_api_key", _key_view),
+]
+
+SUPERADMIN_ONLY_ROUTES = [
+    (
+        "set-organizations",
+        "PUT",
+        "/api-keys/{kid}/organizations",
+        {"organization_ids": [str(ORG_A)]},
+        "set_key_organizations",
+        _key_view,
+    ),
+    (
+        "add-organization",
+        "POST",
+        f"/api-keys/{{kid}}/organizations/{ORG_A}",
+        None,
+        "add_key_organization",
+        _key_view,
+    ),
+    (
+        "remove-organization",
+        "DELETE",
+        f"/api-keys/{{kid}}/organizations/{ORG_A}",
+        None,
+        "remove_key_organization",
+        _key_view,
+    ),
+    ("convert", "POST", "/api-keys/{kid}/convert", None, "convert_api_key", _key_view),
+    ("audit", "GET", "/api-keys/{kid}/audit", None, "list_key_audit", lambda: []),
+]
+
+ALL_ROUTES = MANAGER_ROUTES + SUPERADMIN_ONLY_ROUTES
+
+# caller id -> request headers
+BEARER_ROOT = {"Authorization": "Bearer root"}
+MASTER_CALLERS = {
+    "master-a": {"X-API-Key": MASTER_A_SECRET},
+    "master-ab": {"X-API-Key": MASTER_AB_SECRET},
+}
+DENIED_CALLERS = {
+    "legacy-master": {"X-API-Key": LEGACY_SECRET},
+    "read": {"X-API-Key": SCOPED_READ_SECRET},
+    "write": {"X-API-Key": SCOPED_WRITE_SECRET},
+    "master-no-grants": {"X-API-Key": MASTER_NONE_SECRET},
+    "non-superadmin-jwt": {"Authorization": "Bearer alice"},
+}
+
+
+def call_route(client, route, headers):
+    """Call one route with the router utility patched; return (response, mock)."""
+    _, method, path, body, util, make_result = route
+    with patch(f"routers.api_keys.{util}", return_value=make_result()) as mock:
+        resp = client.request(
+            method, f"/api/v1{path.format(kid=uuid.uuid4())}", json=body, headers=headers
+        )
+    return resp, mock
+
+
+def route_ids(routes):
+    """Parametrize ids for a route table."""
+    return [route[0] for route in routes]
 
 
 class TestAccessControl:
-    """Only superadmin JWTs may manage API keys."""
+    """Route x caller matrix over the real auth dependencies."""
 
-    def test_non_superadmin_jwt_gets_403(self, no_superadmin_override):
-        """An admin JWT is rejected before any key work happens."""
-        from dependencies import get_current_user_from_jwt
-        from main import app
+    @pytest.mark.parametrize("route", ALL_ROUTES, ids=route_ids(ALL_ROUTES))
+    def test_superadmin_jwt_reaches_every_route(self, real_auth, route):
+        """A superadmin JWT is never refused."""
+        resp, mock = call_route(real_auth, route, BEARER_ROOT)
+        assert resp.status_code not in (401, 403), resp.text
+        mock.assert_called_once()
 
-        User = namedtuple("User", ["id", "username", "role", "organization_id"])
-        admin = User(uuid.uuid4(), "orgadmin", "admin", ORG_A)
-        app.dependency_overrides[get_current_user_from_jwt] = lambda: admin
-        with patch("routers.api_keys.list_api_keys") as mock_list:
-            resp = no_superadmin_override.get("/api/v1/api-keys")
+    @pytest.mark.parametrize("caller", MASTER_CALLERS)
+    @pytest.mark.parametrize("route", MANAGER_ROUTES, ids=route_ids(MANAGER_ROUTES))
+    def test_scoped_master_with_grant_manages_keys(self, real_auth, route, caller):
+        """Scoped master keys with an organization grant pass the manager routes."""
+        resp, mock = call_route(real_auth, route, MASTER_CALLERS[caller])
+        assert resp.status_code not in (401, 403), resp.text
+        mock.assert_called_once()
+
+    @pytest.mark.parametrize("route", MANAGER_ROUTES, ids=route_ids(MANAGER_ROUTES))
+    def test_scoped_master_passes_key_manager_to_utility(self, real_auth, route):
+        """The utility receives the caller as a KeyManager scoped to its grants."""
+        from dependencies import KeyManager
+
+        _, mock = call_route(real_auth, route, MASTER_CALLERS["master-a"])
+        manager = next(
+            value
+            for value in [*mock.call_args.args, *mock.call_args.kwargs.values()]
+            if isinstance(value, KeyManager)
+        )
+        assert not manager.is_superadmin
+        assert manager.allowed_org_ids == frozenset({ORG_A})
+        assert manager.actor_key_id is not None
+
+    @pytest.mark.parametrize("caller", MASTER_CALLERS)
+    @pytest.mark.parametrize("route", SUPERADMIN_ONLY_ROUTES, ids=route_ids(SUPERADMIN_ONLY_ROUTES))
+    def test_scoped_master_cannot_use_superadmin_routes(self, real_auth, route, caller):
+        """Organization grants, convert and audit stay superadmin-only."""
+        resp, mock = call_route(real_auth, route, MASTER_CALLERS[caller])
         assert resp.status_code == 403
-        mock_list.assert_not_called()
+        mock.assert_not_called()
 
-    def test_api_key_auth_is_rejected(self, no_superadmin_override):
-        """An X-API-Key without a JWT never reaches key management."""
-        from dependencies import get_current_user_from_jwt
-        from main import app
+    @pytest.mark.parametrize("caller", DENIED_CALLERS)
+    @pytest.mark.parametrize("route", ALL_ROUTES, ids=route_ids(ALL_ROUTES))
+    def test_other_callers_get_403(self, real_auth, route, caller):
+        """Legacy, read, write, grantless master keys and non-superadmin users are refused."""
+        resp, mock = call_route(real_auth, route, DENIED_CALLERS[caller])
+        assert resp.status_code == 403
+        mock.assert_not_called()
 
-        app.dependency_overrides.pop(get_current_user_from_jwt, None)
-        with patch("routers.api_keys.create_api_key") as mock_create:
-            resp = no_superadmin_override.post(
-                "/api/v1/api-keys",
-                json={"name": "x", "key_type": "master", "organization_ids": [str(ORG_A)]},
-                headers={"X-API-Key": "b" * 64},
-            )
-        assert resp.status_code in (401, 403)
-        mock_create.assert_not_called()
-
-    def test_every_route_requires_superadmin(self):
-        """Each /api-keys route carries the verify_superadmin dependency."""
-        from dependencies import verify_superadmin
-        from routers.api_keys import router
-
-        for route in router.routes:
-            calls = [dep.call for dep in route.dependant.dependencies]
-            assert verify_superadmin in calls, route.path
+    @pytest.mark.parametrize("route", ALL_ROUTES, ids=route_ids(ALL_ROUTES))
+    def test_no_credentials_get_401(self, real_auth, route):
+        """Requests without a token or key are unauthenticated."""
+        resp, mock = call_route(real_auth, route, None)
+        assert resp.status_code == 401
+        mock.assert_not_called()
 
     def test_openapi_lists_api_keys_paths(self, client):
         """The new router is mounted under /api/v1/api-keys."""
@@ -114,9 +291,10 @@ class TestCreate:
         body = resp.json()
         assert body["api_key"] == SECRET
         assert body["organization_ids"] == [str(ORG_A)]
-        request, actor_id = mock.call_args.args
+        request, manager = mock.call_args.args
         assert request.organization_ids == [ORG_A]
-        assert actor_id == test_user.id
+        assert manager.is_superadmin
+        assert manager.actor_user_id == test_user.id
 
     def test_create_read_key_defaults_to_no_projects(self, client):
         """read/write keys get project_ids [] when omitted."""
@@ -146,7 +324,6 @@ class TestCreate:
                 "organization_ids": [str(ORG_A)],
                 "project_ids": [str(PROJECT_A1)],
             },
-            {"name": "r", "key_type": "read", "project_ids": [str(PROJECT_A1)]},
             {
                 "name": "w",
                 "key_type": "write",
@@ -225,18 +402,28 @@ class TestRead:
             )
         assert resp.status_code == 200
         assert "api_key" not in resp.json()[0]
-        mock.assert_called_once_with(
-            organization_id=ORG_A, key_type="write", key_status="revoked", include_legacy=False
-        )
+        kwargs = mock.call_args.kwargs
+        assert {key: value for key, value in kwargs.items() if key != "manager"} == {
+            "organization_id": ORG_A,
+            "key_type": "write",
+            "key_status": "revoked",
+            "include_legacy": False,
+        }
+        assert kwargs["manager"].is_superadmin
 
     def test_list_defaults(self, client):
         """Without filters every key, legacy included, is listed."""
         with patch("routers.api_keys.list_api_keys", return_value=[]) as mock:
             resp = client.get("/api/v1/api-keys")
         assert resp.status_code == 200
-        mock.assert_called_once_with(
-            organization_id=None, key_type=None, key_status="all", include_legacy=True
-        )
+        kwargs = mock.call_args.kwargs
+        assert {key: value for key, value in kwargs.items() if key != "manager"} == {
+            "organization_id": None,
+            "key_type": None,
+            "key_status": "all",
+            "include_legacy": True,
+        }
+        assert kwargs["manager"].is_superadmin
 
     def test_list_rejects_unknown_status(self, client):
         """status is an enum."""
@@ -256,10 +443,10 @@ class TestUpdate:
             )
         assert resp.status_code == 200
         assert resp.json()["name"] == "renamed"
-        key_id, changes, actor_id = mock.call_args.args
+        key_id, changes, manager = mock.call_args.args
         assert key_id == row["id"]
         assert changes == {"name": "renamed", "expires_at": None}
-        assert actor_id == test_user.id
+        assert manager.actor_user_id == test_user.id
 
     @pytest.mark.parametrize(
         "payload", [{"key_type": "write"}, {"organization_id": str(ORG_B)}, {"name": ""}]
@@ -368,7 +555,9 @@ class TestLifecycle:
             resp = client.delete(f"/api/v1/api-keys/{key_id}")
         assert resp.status_code == 204
         assert resp.content == b""
-        mock.assert_called_once_with(key_id, test_user.id)
+        called_id, manager = mock.call_args.args
+        assert called_id == key_id
+        assert manager.actor_user_id == test_user.id
 
     def test_convert_legacy_key(self, client):
         """Convert passes the optional new name."""
@@ -419,3 +608,384 @@ class TestLifecycle:
             resp = client.get(f"/api/v1/api-keys/{key_id}/audit")
         assert resp.status_code == 200
         assert [entry["action"] for entry in resp.json()] == ["revoke", "create"]
+
+
+# ===================================================================
+# Scope enforcement in utilities.api_keys_utils for scoped master callers
+# ===================================================================
+
+MASTER_A_ID = uuid.uuid4()
+MASTER_AB_ID = uuid.uuid4()
+PROJECT_B1 = uuid.uuid4()
+LockedKey = namedtuple(
+    "LockedKey", ["id", "name", "key_type", "project_id", "organization_id", "revoked_at"]
+)
+ProjectRow = namedtuple("ProjectRow", ["organization_id"])
+IdRow = namedtuple("IdRow", ["id"])
+
+
+def view_row(**overrides):
+    """Return a KEY_VIEW_QUERY row as the NamedTupleCursor yields it."""
+    row = key_row(**overrides)
+    row["organization_ids"] = [str(org_id) for org_id in row["organization_ids"]]
+    row["project_ids"] = [str(project_id) for project_id in row["project_ids"]]
+    return namedtuple("ViewRow", row.keys())(**row)
+
+
+def master_manager(*organization_ids, key_id=MASTER_A_ID):
+    """Return a KeyManager for a scoped master key granted these organizations."""
+    from dependencies import KeyManager, KeyPrincipal
+
+    principal = KeyPrincipal(
+        key_id=key_id,
+        key_type="master",
+        scope="scoped",
+        organization_ids=list(organization_ids),
+    )
+    return KeyManager(principal=principal)
+
+
+def superadmin_manager():
+    """Return a KeyManager for a superadmin JWT caller."""
+    from dependencies import KeyManager
+
+    return KeyManager(user=SimpleNamespace(id=uuid.uuid4(), role="superadmin"))
+
+
+@pytest.fixture
+def fake_conn():
+    """Patch the pool so utilities.api_keys_utils runs against a scripted cursor."""
+    conn = MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    with (
+        patch("utilities.api_keys_utils.get_pg_conn", return_value=conn),
+        patch("utilities.api_keys_utils.release_pg_conn"),
+    ):
+        yield conn, cursor
+
+
+def executed_sql(cursor):
+    """Return every SQL statement the cursor executed."""
+    return [call.args[0] for call in cursor.execute.call_args_list]
+
+
+def audit_params(cursor):
+    """Return the bind parameters of the api_key_audit insert."""
+    for call in cursor.execute.call_args_list:
+        if "INSERT INTO api_key_audit" in call.args[0]:
+            assert "actor_key_id" in call.args[0]
+            return call.args[1]
+    raise AssertionError("no audit row written")
+
+
+def mutations():
+    """Every key mutation a scoped master key may attempt, as (name, call)."""
+    from utilities import api_keys_utils as utils
+
+    return [
+        ("update", lambda key_id, m: utils.update_api_key(key_id, {"name": "x"}, m)),
+        ("set_projects", lambda key_id, m: utils.set_key_projects(key_id, [PROJECT_A1], m)),
+        ("add_project", lambda key_id, m: utils.add_key_project(key_id, PROJECT_A1, m)),
+        ("remove_project", lambda key_id, m: utils.remove_key_project(key_id, PROJECT_A1, m)),
+        ("regenerate", utils.regenerate_api_key),
+        ("revoke", utils.revoke_api_key),
+        ("delete", utils.delete_api_key),
+    ]
+
+
+MUTATION_NAMES = [
+    "update",
+    "set_projects",
+    "add_project",
+    "remove_project",
+    "regenerate",
+    "revoke",
+    "delete",
+]
+
+
+def mutation(name):
+    """Return the mutation callable registered under ``name``."""
+    return dict(mutations())[name]
+
+
+class TestMasterScopedList:
+    """list_api_keys for a scoped master key sees only read/write keys of its orgs."""
+
+    def test_master_filter_is_bound_to_allowed_orgs(self, fake_conn):
+        """The read/write + organization filter is a bind parameter, not interpolated."""
+        from utilities.api_keys_utils import list_api_keys
+
+        _, cursor = fake_conn
+        cursor.fetchall.return_value = [
+            view_row(key_type="read", organization_id=ORG_A, organization_ids=[ORG_A])
+        ]
+
+        keys = list_api_keys(manager=master_manager(ORG_A))
+
+        query, params = cursor.execute.call_args.args
+        assert "v.key_type IN ('read', 'write')" in query
+        assert "v.organization_ids && %s::text[]" in query
+        assert str(ORG_A) not in query
+        assert [str(ORG_A)] in params
+        assert [key["organization_ids"] for key in keys] == [[ORG_A]]
+
+    def test_superadmin_list_is_unfiltered(self, fake_conn):
+        """Superadmins (and callers without a manager) bind no organization filter."""
+        from utilities.api_keys_utils import list_api_keys
+
+        _, cursor = fake_conn
+        cursor.fetchall.return_value = []
+
+        list_api_keys(manager=superadmin_manager())
+        list_api_keys()
+
+        for call in cursor.execute.call_args_list:
+            assert all(not isinstance(param, list) for param in call.args[1])
+
+    def test_requested_org_outside_grants_is_empty(self, fake_conn):
+        """Asking for another organization returns nothing without querying."""
+        from utilities.api_keys_utils import list_api_keys
+
+        _, cursor = fake_conn
+
+        assert list_api_keys(organization_id=ORG_B, manager=master_manager(ORG_A)) == []
+        cursor.execute.assert_not_called()
+
+
+class TestMasterScopedGet:
+    """get_api_key hides keys a scoped master key may not manage."""
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            view_row(key_type="read", organization_id=ORG_B, organization_ids=[ORG_B]),
+            view_row(key_type="master", organization_ids=[ORG_A]),
+            view_row(id=MASTER_A_ID, key_type="master", organization_ids=[ORG_A]),
+        ],
+        ids=["other-org", "org-master", "itself"],
+    )
+    def test_unmanageable_key_is_404(self, fake_conn, row):
+        """Other organizations, master keys and the caller itself look missing."""
+        from utilities.api_keys_utils import get_api_key
+
+        _, cursor = fake_conn
+        cursor.fetchone.return_value = row
+
+        with pytest.raises(HTTPException) as exc:
+            get_api_key(row.id, master_manager(ORG_A))
+        assert exc.value.status_code == 404
+        assert exc.value.detail == "API key not found"
+
+    def test_legacy_write_key_of_granted_org_is_visible(self, fake_conn):
+        """Legacy keys are matched on their project's organization."""
+        from utilities.api_keys_utils import get_api_key
+
+        _, cursor = fake_conn
+        row = view_row(
+            key_type="write",
+            scope="legacy",
+            organization_ids=[ORG_A],
+            legacy_project_id=PROJECT_A1,
+        )
+        cursor.fetchone.return_value = row
+
+        assert get_api_key(row.id, master_manager(ORG_A))["id"] == row.id
+
+
+class TestMasterScopedMutations:
+    """Every mutation re-checks, under the row lock, that the key is manageable."""
+
+    @pytest.mark.parametrize("name", MUTATION_NAMES)
+    @pytest.mark.parametrize(
+        "locked",
+        [
+            LockedKey(uuid.uuid4(), "k", "read", None, ORG_B, None),
+            LockedKey(uuid.uuid4(), "k", "master", None, None, None),
+            LockedKey(MASTER_A_ID, "k", "master", None, None, None),
+        ],
+        ids=["other-org", "org-master", "itself"],
+    )
+    def test_unmanageable_key_is_404(self, fake_conn, name, locked):
+        """The same 404 as an unknown key; nothing is written or committed."""
+        conn, cursor = fake_conn
+        cursor.fetchone.return_value = locked
+
+        with pytest.raises(HTTPException) as exc:
+            mutation(name)(locked.id, master_manager(ORG_A))
+
+        assert exc.value.status_code == 404
+        assert exc.value.detail == "API key not found"
+        assert not any(
+            sql.lstrip().startswith(("UPDATE", "DELETE", "INSERT")) for sql in executed_sql(cursor)
+        )
+        conn.commit.assert_not_called()
+
+    @pytest.mark.parametrize("name", ["update", "regenerate", "revoke", "delete"])
+    def test_legacy_key_of_other_org_is_404(self, fake_conn, name):
+        """A legacy key is judged by its bound project's organization."""
+        conn, cursor = fake_conn
+        locked = LockedKey(uuid.uuid4(), "k", "write", PROJECT_B1, None, None)
+        cursor.fetchone.side_effect = [locked, ProjectRow(ORG_B)]
+
+        with pytest.raises(HTTPException) as exc:
+            mutation(name)(locked.id, master_manager(ORG_A))
+
+        assert exc.value.status_code == 404
+        conn.commit.assert_not_called()
+
+    def test_legacy_write_key_of_granted_org_is_revoked(self, fake_conn):
+        """ORG_A legacy write keys are manageable; the audit row names the acting key."""
+        from utilities.api_keys_utils import revoke_api_key
+
+        conn, cursor = fake_conn
+        locked = LockedKey(uuid.uuid4(), "k", "write", PROJECT_A1, None, None)
+        cursor.fetchone.side_effect = [
+            locked,
+            ProjectRow(ORG_A),
+            view_row(id=locked.id, key_type="write", scope="legacy", organization_ids=[ORG_A]),
+        ]
+
+        revoke_api_key(locked.id, master_manager(ORG_A))
+
+        assert any(sql.startswith("UPDATE api_keys SET revoked_at") for sql in executed_sql(cursor))
+        assert audit_params(cursor)[:4] == (locked.id, "revoke", None, MASTER_A_ID)
+        conn.commit.assert_called_once()
+
+    def test_scoped_read_key_of_granted_org_is_renamed(self, fake_conn):
+        """Scoped keys are matched on api_keys.organization_id."""
+        from utilities.api_keys_utils import update_api_key
+
+        conn, cursor = fake_conn
+        locked = LockedKey(uuid.uuid4(), "k", "read", None, ORG_A, None)
+        cursor.fetchone.side_effect = [
+            locked,
+            view_row(id=locked.id, key_type="read", organization_id=ORG_A),
+        ]
+
+        update_api_key(locked.id, {"name": "renamed"}, master_manager(ORG_A, ORG_B))
+
+        assert audit_params(cursor)[:4] == (locked.id, "rename", None, MASTER_A_ID)
+        conn.commit.assert_called_once()
+
+    def test_superadmin_actor_id_is_still_accepted(self, fake_conn):
+        """A bare actor UUID keeps the superadmin behavior and audits the user."""
+        from utilities.api_keys_utils import revoke_api_key
+
+        _, cursor = fake_conn
+        actor_id = uuid.uuid4()
+        locked = LockedKey(uuid.uuid4(), "k", "master", None, None, None)
+        cursor.fetchone.side_effect = [locked, view_row(id=locked.id)]
+
+        revoke_api_key(locked.id, actor_id)
+
+        assert audit_params(cursor)[:4] == (locked.id, "revoke", actor_id, None)
+
+
+class TestMasterScopedCreate:
+    """create_api_key for scoped master callers."""
+
+    @staticmethod
+    def _request(**fields):
+        from pydantic import TypeAdapter
+
+        from models.api_keys_models import ApiKeyCreateRequest
+
+        return TypeAdapter(ApiKeyCreateRequest).validate_python(fields)
+
+    def test_master_cannot_create_master(self, fake_conn):
+        """Scoped master keys only mint read/write keys."""
+        from utilities.api_keys_utils import create_api_key
+
+        conn, _ = fake_conn
+        request = self._request(name="m", key_type="master", organization_ids=[ORG_A])
+
+        with pytest.raises(HTTPException) as exc:
+            create_api_key(request, master_manager(ORG_A))
+
+        assert exc.value.status_code == 403
+        assert exc.value.detail == "Master keys can only create read/write keys"
+        conn.commit.assert_not_called()
+
+    def test_ungranted_org_is_403(self, fake_conn):
+        """An explicit organization must be one of the caller's grants."""
+        from utilities.api_keys_utils import create_api_key
+
+        conn, _ = fake_conn
+        request = self._request(name="r", key_type="read", organization_id=ORG_B)
+
+        with pytest.raises(HTTPException) as exc:
+            create_api_key(request, master_manager(ORG_A))
+
+        assert exc.value.status_code == 403
+        conn.commit.assert_not_called()
+
+    def test_omitted_org_uses_sole_grant(self, fake_conn):
+        """With one grant the key lands in that organization, created_by NULL."""
+        from utilities.api_keys_utils import create_api_key
+
+        conn, cursor = fake_conn
+        key_id = uuid.uuid4()
+        cursor.fetchall.side_effect = [[IdRow(str(ORG_A))], []]
+        cursor.fetchone.side_effect = [
+            IdRow(key_id),
+            view_row(id=key_id, key_type="write", organization_id=ORG_A),
+        ]
+        request = self._request(name="w", key_type="write")
+
+        create_api_key(request, master_manager(ORG_A))
+
+        insert = next(
+            call for call in cursor.execute.call_args_list if "INSERT INTO api_keys" in call.args[0]
+        )
+        assert insert.args[1][1:5] == ("write", "w", ORG_A, None)
+        assert audit_params(cursor)[:4] == (key_id, "create", None, MASTER_A_ID)
+        conn.commit.assert_called_once()
+
+    def test_omitted_org_with_several_grants_is_422(self, fake_conn):
+        """Several grants make the organization ambiguous."""
+        from utilities.api_keys_utils import create_api_key
+
+        conn, _ = fake_conn
+        request = self._request(name="w", key_type="write")
+
+        with pytest.raises(HTTPException) as exc:
+            create_api_key(request, master_manager(ORG_A, ORG_B, key_id=MASTER_AB_ID))
+
+        assert exc.value.status_code == 422
+        conn.commit.assert_not_called()
+
+    def test_superadmin_omitted_org_is_422(self, fake_conn):
+        """Superadmins must name the organization of a read/write key."""
+        from utilities.api_keys_utils import create_api_key
+
+        conn, _ = fake_conn
+        request = self._request(name="r", key_type="read")
+
+        with pytest.raises(HTTPException) as exc:
+            create_api_key(request, superadmin_manager())
+
+        assert exc.value.status_code == 422
+        conn.commit.assert_not_called()
+
+    def test_superadmin_omitted_org_via_router_is_422(self, client):
+        """The router surfaces the missing organization as 422."""
+        with patch("utilities.api_keys_utils.get_pg_conn") as get_conn:
+            resp = client.post("/api/v1/api-keys", json={"name": "r", "key_type": "read"})
+        assert resp.status_code == 422
+        get_conn.assert_not_called()
+
+
+class TestAuditActorKey:
+    """Audit listings expose the acting key."""
+
+    def test_list_key_audit_selects_actor_key_id(self, fake_conn):
+        """actor_key_id is read back alongside actor_user_id."""
+        from utilities.api_keys_utils import list_key_audit
+
+        _, cursor = fake_conn
+        cursor.fetchall.return_value = []
+
+        list_key_audit(uuid.uuid4())
+
+        assert "actor_key_id" in cursor.execute.call_args.args[0]

@@ -1,4 +1,7 @@
-"""Tests for the reworked /projects/{id}/keys endpoints (scoped keys, superadmin only)."""
+"""Tests for the reworked /projects/{id}/keys endpoints (scoped keys).
+
+Superadmin JWTs and organization-scoped master keys may manage project keys.
+"""
 # pylint: disable=redefined-outer-name,import-outside-toplevel
 
 import uuid
@@ -8,6 +11,23 @@ from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
+
+from tests.routers.test_project_master_key import (
+    MASTER_A_SECRET,
+    MASTER_NONE_SECRET,
+    fake_get_project_by_id,
+)
+from tests.test_key_authorization import (
+    LEGACY_SECRET,
+    ORG_A,
+    ORG_B,
+    PROJECT_A1,
+    PROJECT_B1,
+    PROJECT_ORG,
+    SCOPED_READ_SECRET,
+    SCOPED_WRITE_SECRET,
+    FakeKeyStore,
+)
 
 SECRET = "raw-secret-shown-once"
 HASH = "f" * 64
@@ -68,16 +88,71 @@ def project(client):
 
 @pytest.fixture
 def real_superadmin_check(client):
-    """Drop the conftest superadmin bypass so the real dependency runs."""
-    from dependencies import verify_superadmin
+    """Drop the conftest superadmin bypasses so the real dependencies run."""
+    from dependencies import verify_superadmin, verify_superadmin_or_scoped_master
     from main import app
 
     app.dependency_overrides.pop(verify_superadmin, None)
+    app.dependency_overrides.pop(verify_superadmin_or_scoped_master, None)
     return client
 
 
+@pytest.fixture
+def key_store():
+    """Key store with legacy, scoped read/write and scoped master keys."""
+    fake = FakeKeyStore()
+    fake.add(LEGACY_SECRET, "master", project_id=PROJECT_A1)
+    fake.add(SCOPED_READ_SECRET, "read", organization_id=ORG_A, projects=[PROJECT_A1])
+    fake.add(SCOPED_WRITE_SECRET, "write", organization_id=ORG_A, projects=[PROJECT_A1])
+    fake.add(MASTER_A_SECRET, "master", orgs=[ORG_A])
+    fake.add(MASTER_NONE_SECRET, "master", orgs=[])
+    return fake
+
+
+@pytest.fixture
+def real_key_manager_check(client, key_store):
+    """Run the real key manager and project dependencies against the fake key store.
+
+    The conftest overrides are removed for the test and restored afterwards.
+    Projects resolve to their organization through PROJECT_ORG.
+    """
+    from dependencies import (
+        check_project_exists,
+        get_organization_id,
+        verify_superadmin,
+        verify_superadmin_or_scoped_master,
+    )
+    from main import app
+
+    def fake_org_id(project_id=None):
+        """Resolve the organization of a project from PROJECT_ORG."""
+        return PROJECT_ORG.get(project_id, ORG_A)
+
+    saved = {
+        dependency: app.dependency_overrides.pop(dependency, None)
+        for dependency in (
+            verify_superadmin,
+            verify_superadmin_or_scoped_master,
+            check_project_exists,
+            get_organization_id,
+        )
+    }
+    app.dependency_overrides[get_organization_id] = fake_org_id
+    with (
+        patch("dependencies.pg_fetchone", side_effect=key_store.fetchone),
+        patch("dependencies.pg_execute", side_effect=key_store.execute),
+        patch("dependencies.get_project_by_id", side_effect=fake_get_project_by_id),
+        patch("services.project_keys_service.get_project_organization_id", PROJECT_ORG.get),
+    ):
+        yield client
+    app.dependency_overrides.pop(get_organization_id, None)
+    for dependency, override in saved.items():
+        if override is not None:
+            app.dependency_overrides[dependency] = override
+
+
 class TestAccessControl:
-    """Only superadmin JWTs may manage project keys."""
+    """Only superadmin JWTs and organization-scoped master keys may manage project keys."""
 
     @pytest.mark.parametrize(
         ("method", "path", "body"),
@@ -93,36 +168,159 @@ class TestAccessControl:
     )
     def test_admin_jwt_gets_403(self, real_superadmin_check, sample_project_id, method, path, body):
         """An organization admin JWT is refused on every project key route."""
-        from dependencies import get_current_user_from_jwt
-        from main import app
-
         admin = User(uuid.uuid4(), "orgadmin", "admin", uuid.uuid4())
-        app.dependency_overrides[get_current_user_from_jwt] = lambda: admin
         with (
+            patch("dependencies.verify_jwt_token", return_value="orgadmin"),
+            patch("dependencies.get_user_by_username", return_value=admin),
             patch("services.project_keys_service.create_api_key") as mock_create,
             patch("services.project_keys_service.fetch_keys_reaching_project") as mock_fetch,
         ):
             resp = real_superadmin_check.request(
-                method, f"/api/v1/projects/{sample_project_id}/keys{path}", json=body
+                method,
+                f"/api/v1/projects/{sample_project_id}/keys{path}",
+                json=body,
+                headers={"Authorization": "Bearer token"},
             )
         assert resp.status_code == 403
         mock_create.assert_not_called()
         mock_fetch.assert_not_called()
 
-    @pytest.mark.parametrize("secret", ["a" * 64, "b" * 64])
-    def test_api_key_without_jwt_is_refused(self, real_superadmin_check, sample_project_id, secret):
-        """Master and read/write API keys never reach project key management."""
-        from dependencies import get_current_user_from_jwt
-        from main import app
-
-        app.dependency_overrides.pop(get_current_user_from_jwt, None)
-        with patch("services.project_keys_service.create_api_key") as mock_create:
-            resp = real_superadmin_check.post(
-                f"/api/v1/projects/{sample_project_id}/keys",
+    @pytest.mark.parametrize(
+        "secret",
+        [LEGACY_SECRET, SCOPED_READ_SECRET, SCOPED_WRITE_SECRET, MASTER_NONE_SECRET],
+        ids=["legacy-master", "scoped-read", "scoped-write", "master-without-grants"],
+    )
+    def test_non_manager_api_key_is_refused(self, real_key_manager_check, secret):
+        """Legacy master, read/write and ungranted master keys never manage project keys."""
+        with (
+            patch("services.project_keys_service.create_api_key") as mock_create,
+            patch("services.project_keys_service.create_managed_project_key") as mock_managed,
+        ):
+            resp = real_key_manager_check.post(
+                f"/api/v1/projects/{PROJECT_A1}/keys",
                 json={"key_type": "write"},
                 headers={"X-API-Key": secret},
             )
-        assert resp.status_code in (401, 403)
+        assert resp.status_code == 403
+        mock_create.assert_not_called()
+        mock_managed.assert_not_called()
+
+    def test_no_credentials_is_401(self, real_key_manager_check):
+        """Without a JWT or API key the request is unauthenticated."""
+        with patch("services.project_keys_service.create_api_key") as mock_create:
+            resp = real_key_manager_check.post(
+                f"/api/v1/projects/{PROJECT_A1}/keys", json={"key_type": "write"}
+            )
+        assert resp.status_code == 401
+        mock_create.assert_not_called()
+
+
+class TestScopedMasterKey:
+    """A master key granted ORG_A manages the keys of ORG_A projects only."""
+
+    @pytest.fixture
+    def master(self, real_key_manager_check):
+        """Client and headers of the ORG_A master key."""
+        return real_key_manager_check, {"X-API-Key": MASTER_A_SECRET}
+
+    def test_list(self, master):
+        """Listing returns the read/write keys of an ORG_A project."""
+        api, headers = master
+        rows = [key_row(), key_row(key_type="master", api_key="e" * 64)]
+        with patch(
+            "services.project_keys_service.fetch_keys_reaching_project", return_value=rows
+        ) as mock_fetch:
+            resp = api.get(f"/api/v1/projects/{PROJECT_A1}/keys", headers=headers)
+
+        assert resp.status_code == 200
+        assert [item["id"] for item in resp.json()] == [str(rows[0].id)]
+        mock_fetch.assert_called_once_with(PROJECT_A1, "all")
+
+    @pytest.mark.parametrize("key_type", ["read", "write"])
+    def test_create(self, master, key_type):
+        """Creating a read/write key goes through the managed helper, audited by key id."""
+        api, headers = master
+        key = created_key(PROJECT_A1, key_type=key_type, name=f"proj-{key_type}")
+        with patch(
+            "services.project_keys_service.create_managed_project_key",
+            return_value=(SECRET, key),
+        ) as mock_create:
+            resp = api.post(
+                f"/api/v1/projects/{PROJECT_A1}/keys",
+                json={"key_type": key_type, "name": f"proj-{key_type}"},
+                headers=headers,
+            )
+
+        assert resp.status_code == 200
+        assert resp.json()["api_key"] == SECRET
+        assert resp.json()["key_type"] == key_type
+        name, created_type, org_id, project_id, actor_user, actor_key = mock_create.call_args[0]
+        assert (name, created_type, org_id, project_id) == (
+            f"proj-{key_type}",
+            key_type,
+            ORG_A,
+            PROJECT_A1,
+        )
+        assert actor_user is None
+        assert actor_key is not None
+
+    def test_regenerate(self, master):
+        """Regenerating a read/write key by id succeeds."""
+        api, headers = master
+        row = key_row()
+        key = created_key(PROJECT_A1, key_type="read", name=row.name)
+        with (
+            patch("services.project_keys_service.fetch_keys_reaching_project", return_value=[row]),
+            patch(
+                "services.project_keys_service.regenerate_managed_key",
+                return_value=(SECRET, key),
+            ) as mock_regen,
+        ):
+            resp = api.put(
+                f"/api/v1/projects/{PROJECT_A1}/keys/{row.id}/regenerate", headers=headers
+            )
+
+        assert resp.status_code == 200
+        assert resp.json()["api_key"] == SECRET
+        assert mock_regen.call_args[0][0] == row.id
+
+    def test_delete(self, master):
+        """Deleting a read/write key by id succeeds."""
+        api, headers = master
+        row = key_row()
+        with (
+            patch("services.project_keys_service.fetch_keys_reaching_project", return_value=[row]),
+            patch("services.project_keys_service.delete_managed_key") as mock_delete,
+        ):
+            resp = api.delete(f"/api/v1/projects/{PROJECT_A1}/keys/{row.id}", headers=headers)
+
+        assert resp.status_code == 200
+        assert mock_delete.call_args[0][0] == row.id
+
+    @pytest.mark.parametrize(
+        ("method", "suffix", "body"),
+        [
+            ("POST", "", {"key_type": "write"}),
+            ("GET", "", None),
+            ("PUT", f"/{uuid.uuid4()}/regenerate", None),
+            ("DELETE", f"/{uuid.uuid4()}", None),
+        ],
+    )
+    def test_project_of_another_org_is_404(self, master, method, suffix, body):
+        """A project in ORG_B looks missing to an ORG_A master key."""
+        api, headers = master
+        assert PROJECT_ORG[PROJECT_B1] == ORG_B
+        with (
+            patch("services.project_keys_service.fetch_keys_reaching_project") as mock_fetch,
+            patch("services.project_keys_service.create_managed_project_key") as mock_create,
+        ):
+            resp = api.request(
+                method, f"/api/v1/projects/{PROJECT_B1}/keys{suffix}", json=body, headers=headers
+            )
+
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Project not found."
+        mock_fetch.assert_not_called()
         mock_create.assert_not_called()
 
 
