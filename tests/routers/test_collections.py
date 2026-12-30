@@ -1,7 +1,8 @@
 """Tests for the collection endpoints."""
 
+import asyncio
 import uuid
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
 
@@ -188,3 +189,44 @@ class TestCollectionEndpoints:
             },
         )
         assert response.status_code == 422
+
+    def test_metrics_counts_off_the_event_loop(
+        self, client, sample_org_id, sample_project_id, sample_collection_id
+    ):
+        """A slow count must not block other requests, and totals above the limit stay exact."""
+        session = MagicMock()
+        on_event_loop = []
+
+        def execute(query):
+            try:
+                asyncio.get_running_loop()
+                on_event_loop.append(query)
+            except RuntimeError:
+                pass
+            result = MagicMock()
+            result.one.return_value = MagicMock(count=250000) if "COUNT(*)" in query else None
+            return result
+
+        session.execute.side_effect = execute
+        with (
+            patch("routers.collections.get_organization_id", return_value=sample_org_id),
+            patch("routers.collections.get_organization_by_id") as org,
+            patch("routers.collections.get_project_by_id") as project,
+            patch("routers.collections.get_collection_by_id") as collection,
+            patch(
+                "routers.collections.fetch_collection_schema",
+                new_callable=AsyncMock,
+                return_value={},
+            ),
+            patch("routers.collections.get_cassandra_session", return_value=session),
+        ):
+            org.return_value.organization_name = "org"
+            project.return_value.project_name = "proj"
+            collection.return_value.collection_name = "coll"
+            response = client.get(
+                f"/api/v1/projects/{sample_project_id}/collections/{sample_collection_id}/metrics"
+            )
+        assert response.status_code == 200
+        assert response.json()["record_count"] == 250000
+        assert session.execute.call_count == 3
+        assert on_event_loop == []

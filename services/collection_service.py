@@ -95,21 +95,23 @@ async def delete_collection_service(
 async def get_all_collections_service(organization_id: uuid.UUID, project_id: uuid.UUID):
     """Retrieve all collections for a given project."""
     collections = fetch_all_collections(organization_id, project_id)
+    if not collections:
+        return []
+    organization_name = get_organization_by_id(organization_id).organization_name
+    project_name = get_project_by_id(project_id, organization_id).project_name
     return [
         CollectionResponse(
             collection_id=row.id,
             collection_name=row.collection_name,
             project_id=row.project_id,
-            project_name=get_project_by_id(project_id, organization_id).project_name,
+            project_name=project_name,
             organization_id=row.organization_id,
-            organization_name=get_organization_by_id(organization_id).organization_name,
+            organization_name=organization_name,
             description=row.description,
             tags=row.tags if row.tags else [],
             creation_date=str(row.creation_date),
             collection_schema=await fetch_collection_schema(
-                get_organization_by_id(organization_id).organization_name,
-                get_project_by_id(project_id, organization_id).project_name,
-                row.collection_name,
+                organization_name, project_name, row.collection_name
             ),
         )
         for row in collections
