@@ -197,7 +197,7 @@ class TestCollectionEndpoints:
         session = MagicMock()
         on_event_loop = []
 
-        def execute(query, params=None):
+        def execute(query):
             try:
                 asyncio.get_running_loop()
                 on_event_loop.append(query)
