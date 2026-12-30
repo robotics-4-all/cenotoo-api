@@ -9,6 +9,7 @@ import datetime
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 
 from core import cql
 from core.validators import cql_table, validate_cql_identifier
@@ -249,10 +250,9 @@ async def get_collection_metrics(
     record_count = None
     record_count_limit = 100000
     try:
-        row = session.execute(
-            cql.select(table_ref, "COUNT(*)", limit=True, allow_filtering=True),
-            [record_count_limit],
-        ).one()
+        # the driver blocks, and a full count can take seconds: keep it off the event loop
+        result = await run_in_threadpool(session.execute, cql.select(table_ref, "COUNT(*)"))
+        row = result.one()
         if row:
             record_count = row.count
     except Exception:
@@ -264,10 +264,12 @@ async def get_collection_metrics(
         yesterday = today - datetime.timedelta(days=1)
 
         for day in (today, yesterday):
-            row = session.execute(
+            result = await run_in_threadpool(
+                session.execute,
                 cql.select(table_ref, "timestamp", ["day=%s"], limit=True, allow_filtering=True),
                 (day, 1),
-            ).one()
+            )
+            row = result.one()
             if row and row.timestamp:
                 last_ingested_at = row.timestamp.isoformat()
                 break
