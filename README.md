@@ -267,7 +267,7 @@ Response includes the `id` (UUID) of the created project, used in subsequent ste
 
 ### Step 5 — Generate API Keys
 
-Only a **superadmin** can create or manage API keys. Org admins and members get `403` on every key endpoint. The raw key is returned once, on create and regenerate. Only its SHA-256 hash is stored, so save it right away.
+A **superadmin** can create and manage every API key. An organization-scoped master key (a **scoped master**) can create and manage read/write keys in its own organizations, see [API Key Model](#api-key-model). Org admins and members get `403` on every key endpoint. The raw key is returned once, on create and regenerate. Only its SHA-256 hash is stored, so save it right away.
 
 The quickest path is a per-project key:
 
@@ -313,14 +313,26 @@ Legacy keys keep authenticating exactly as before until you revoke or delete the
 
 Scoped key types:
 
-- **Master**: granted one or more organizations (at least one). Acts as a master key on every project in those orgs, and can create, list, update and delete projects there. It can't manage keys, users, or organizations.
+- **Master**: granted one or more organizations (at least one). Acts as a master key on every project in those orgs, and can create, list, update and delete projects there. It can't manage users or organizations. It can create and manage read/write keys whose organization is one of its grants (see [who can manage keys](#apiv1api-keys-endpoints)), but it never sees or manages master keys.
 - **Read / Write**: belong to one organization and are granted a set of projects, all in that organization (enforced in the API with a `400` and in the database with a trigger). A key can't mix read and write: pick the type per key.
 
 Grant changes, revocation and expiry take effect on the next request. Nothing is cached. The API, MQTT auth and the CoAP bridge all call the same SQL function, `cenotoo_key_authorize`, so they agree. Every key mutation writes an `api_key_audit` row in the same transaction.
 
 ### `/api/v1/api-keys` endpoints
 
-Every endpoint below requires a superadmin JWT.
+Callers allowed to manage keys:
+
+- A **superadmin** JWT: every endpoint, every key.
+- A **scoped master** key sent in the `X-API-Key` header, with at least one organization grant. Legacy master keys, read/write keys, a scoped master with no grants, and admin/member JWTs get `403`. No credentials returns `401`.
+
+A scoped master only acts on `read` and `write` keys in its granted organizations: for a scoped key, the key's organization; for a legacy project-bound key, the project's organization. Master keys are never visible or manageable to a master key. Out-of-scope keys and master keys return `404 API key not found`, not `403`, so their existence doesn't leak.
+
+On `/api-keys`, a scoped master can list, get, create, update (`PATCH`), change project grants, regenerate, revoke and delete. Details:
+
+- **List**: filtered to read/write keys in its organizations. An `organization_id` filter for an organization it doesn't hold returns an empty list.
+- **Create**: `read` and `write` only. Asking for `master` returns `403`. `organization_id` is optional when the key holds exactly one grant. With several grants and no `organization_id` the API returns `422`. An organization it doesn't hold returns `403`. A superadmin creating a read/write key must always send `organization_id`, otherwise `422`.
+
+The organization-grant routes, `convert` and `audit` stay superadmin-only: a scoped master gets `403` on `PUT` / `POST` / `DELETE /api-keys/{key_id}/organizations*`, `POST /api-keys/{key_id}/convert` and `GET /api-keys/{key_id}/audit`.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -356,17 +368,36 @@ curl -X POST "$BASE_URL/api/v1/api-keys" \
   -d '{"name": "dashboards-read", "key_type": "read", "organization_id": "<org_id>", "project_ids": ["<project_id_1>", "<project_id_2>"], "expires_at": "2027-12-31T23:59:59Z"}'
 ```
 
+Create a write key as a scoped master (the key goes in the `X-API-Key` header):
+
+```bash
+curl -X POST "$BASE_URL/api/v1/api-keys" \
+  -H "X-API-Key: <scoped_master_key>" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "sensors-write", "key_type": "write", "organization_id": "<org_id>", "project_ids": ["<project_id>"]}'
+```
+
 The body shape must match the type (`organization_ids` for master, `organization_id` plus `project_ids` for read/write), otherwise the API returns `422`. Responses never contain the secret, except on create and regenerate.
 
-### `/projects/{id}/keys` is superadmin-only
+Every key mutation records who did it in `api_key_audit`. For a key caller, `actor_user_id` is `NULL`, the master key's id goes in the new nullable `actor_key_id` column, and the created key's `created_by` is `NULL`. Apply the cenotoo DDL (`cenotoo/postgres/init.sql`, `ADD COLUMN IF NOT EXISTS`) before you deploy the API.
 
-These routes used to be open to org admins and members. They now require a superadmin JWT, same as `/api-keys`. This is a behaviour change: org admins who minted keys themselves must ask a superadmin. The list endpoint shows every key that reaches the project, legacy and scoped, with `name`, `scope` and `status` fields added to the response.
+### `/projects/{id}/keys` access
+
+These routes used to be open to org admins and members. They now accept a superadmin JWT or a scoped master key, same as `/api-keys`. This is a behaviour change: org admins who minted keys themselves must ask a superadmin or use a scoped master. The list endpoint shows every key that reaches the project, legacy and scoped, with `name`, `scope` and `status` fields added to the response.
+
+A scoped master only works on projects in its granted organizations. A project in another organization returns `404 Project not found`. Master keys stay out of reach:
+
+- The list hides master keys.
+- Regenerate or delete by id of a master key, and lookup by value of a master key, return `404`.
+- `DELETE` with `key_category=master` returns `403 Master keys can only manage read/write keys`. The `all`, `read` and `write` categories delete read/write keys only.
+- Creating a `master` key type returns `400`, as for superadmins.
 
 ### Authorization matrix (summary)
 
 | Action | Superadmin JWT | Admin / Member JWT | Scoped master | Scoped write | Scoped read | Legacy keys |
 |---|---|---|---|---|---|---|
-| `/api-keys` and `/projects/{id}/keys` | Yes | No | No | No | No | No |
+| `/api-keys` and `/projects/{id}/keys` | Yes | No | Read/write keys in own orgs | No | No | No |
+| Org grants, convert and audit on `/api-keys` | Yes | No | No | No | No | No |
 | Users and organizations | Yes | Unchanged | No | No | No | No |
 | Create / update / delete project | Yes | Unchanged | Own orgs | No | No | No |
 | List projects | Yes | Unchanged | Own orgs | Granted projects | Granted projects | Unchanged |

@@ -255,6 +255,13 @@ class TestGetProjectByIdService:
 # ===========================================================================
 
 
+def _superadmin_manager():
+    """Return a KeyManager for a superadmin JWT caller."""
+    from dependencies import KeyManager
+
+    return KeyManager(user=_make_user_row(role="superadmin"))
+
+
 class TestCreateProjectKeyService:
     """Tests for create_project_key_service."""
 
@@ -281,7 +288,7 @@ class TestCreateProjectKeyService:
         from services.project_keys_service import create_project_key_service
 
         project = self._project()
-        actor = uuid.uuid4()
+        actor = _superadmin_manager()
         mock_create.return_value = ("a" * 64, self._created_key())
 
         result = await create_project_key_service(
@@ -296,7 +303,7 @@ class TestCreateProjectKeyService:
         assert request.name == "proj-read"
         assert request.organization_id == project.organization_id
         assert request.project_ids == [_project_id]
-        assert actor_id == actor
+        assert actor_id == actor.actor_user_id
 
     @patch("services.project_keys_service.create_api_key")
     async def test_master_raises_400(self, mock_create):
@@ -306,7 +313,7 @@ class TestCreateProjectKeyService:
 
         with pytest.raises(HTTPException) as exc_info:
             await create_project_key_service(
-                self._project(), ProjectKeyCreateRequest(key_type="master"), uuid.uuid4()
+                self._project(), ProjectKeyCreateRequest(key_type="master"), _superadmin_manager()
             )
         assert exc_info.value.status_code == 400
         mock_create.assert_not_called()
@@ -327,7 +334,9 @@ class TestFetchProjectKeysByCategoryService:
             Row(uuid.uuid4(), "a" * 64, "read", "k", "legacy", "active", datetime(2026, 1, 1))
         ]
 
-        result = await fetch_project_keys_by_category_service(_project_id, "read")
+        result = await fetch_project_keys_by_category_service(
+            _project_id, "read", _superadmin_manager()
+        )
 
         assert len(result) == 1
         assert result[0].id == mock_fetch.return_value[0].id
@@ -342,7 +351,9 @@ class TestFetchProjectKeysByCategoryService:
 
         mock_fetch.return_value = []
 
-        result = await fetch_project_keys_by_category_service(_project_id, "read")
+        result = await fetch_project_keys_by_category_service(
+            _project_id, "read", _superadmin_manager()
+        )
 
         assert result == []
 
@@ -358,7 +369,7 @@ class TestRegenerateKeyService:
         from services.project_keys_service import regenerate_key_service
 
         existing = _make_key_row()
-        actor = uuid.uuid4()
+        actor = _superadmin_manager()
         mock_get_key.return_value = existing
         mock_regen.return_value = (
             "b" * 64,
@@ -380,7 +391,7 @@ class TestRegenerateKeyService:
         assert result.api_key == "b" * 64
         assert result.key_type == "read"
         mock_get_key.assert_called_once_with("a" * 64, _project_id)
-        mock_regen.assert_called_once_with(existing.id, actor)
+        mock_regen.assert_called_once_with(existing.id, actor.actor_user_id)
 
     @patch("services.project_keys_service.regenerate_api_key")
     @patch("services.project_keys_service.get_project_key_by_value")
@@ -393,7 +404,7 @@ class TestRegenerateKeyService:
 
         with pytest.raises(HTTPException) as exc_info:
             await regenerate_key_service(
-                _project_id, RegenerateKeyRequest(key_value="a" * 64), uuid.uuid4()
+                _project_id, RegenerateKeyRequest(key_value="a" * 64), _superadmin_manager()
             )
         assert exc_info.value.status_code == 404
         mock_regen.assert_not_called()
@@ -409,14 +420,14 @@ class TestDeleteKeysByCategoryService:
         from services.project_keys_service import delete_keys_by_category_service
 
         row = _make_key_row()
-        actor = uuid.uuid4()
+        actor = _superadmin_manager()
         mock_fetch.return_value = [row]
 
         result = await delete_keys_by_category_service(_project_id, "read", actor)
 
         assert result["message"] == "Keys deleted successfully."
         mock_fetch.assert_called_once_with(_project_id, "read")
-        mock_delete.assert_called_once_with(row.id, actor)
+        mock_delete.assert_called_once_with(row.id, actor.actor_user_id)
 
 
 class TestDeleteKeyByValueService:
@@ -430,7 +441,7 @@ class TestDeleteKeyByValueService:
         from services.project_keys_service import delete_key_by_value_service
 
         existing = _make_key_row()
-        actor = uuid.uuid4()
+        actor = _superadmin_manager()
         mock_get_key.return_value = existing
 
         result = await delete_key_by_value_service(
@@ -438,7 +449,7 @@ class TestDeleteKeyByValueService:
         )
 
         assert result["message"] == "Key deleted successfully."
-        mock_delete.assert_called_once_with(existing.id, actor)
+        mock_delete.assert_called_once_with(existing.id, actor.actor_user_id)
 
     @patch("services.project_keys_service.delete_api_key")
     @patch("services.project_keys_service.get_project_key_by_value")
@@ -451,7 +462,7 @@ class TestDeleteKeyByValueService:
 
         with pytest.raises(HTTPException) as exc_info:
             await delete_key_by_value_service(
-                _project_id, DeleteKeyRequest(key_value="a" * 64), uuid.uuid4()
+                _project_id, DeleteKeyRequest(key_value="a" * 64), _superadmin_manager()
             )
         assert exc_info.value.status_code == 404
         mock_delete.assert_not_called()

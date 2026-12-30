@@ -553,6 +553,77 @@ def select_master_key_organization(
     return organization_id
 
 
+@dataclass(frozen=True)
+class KeyManager:
+    """A caller allowed to manage API keys: a superadmin or a scoped master key.
+
+    Attributes:
+        user: The superadmin for JWT callers, None for API keys.
+        principal: The scoped master key, None for JWT callers.
+    """
+
+    user: Any = None
+    principal: KeyPrincipal | None = None
+
+    @property
+    def is_superadmin(self) -> bool:
+        """Return True for a superadmin JWT caller."""
+        return self.user is not None and self.user.role == "superadmin"
+
+    @property
+    def allowed_org_ids(self) -> frozenset[uuid.UUID] | None:
+        """Organizations whose keys may be managed; None means every organization."""
+        if self.is_superadmin:
+            return None
+        if self.principal is None:
+            return frozenset()
+        return frozenset(self.principal.organization_ids)
+
+    @property
+    def actor_user_id(self) -> uuid.UUID | None:
+        """User recorded as the actor in audit rows, None for API keys."""
+        return self.user.id if self.user is not None else None
+
+    @property
+    def actor_key_id(self) -> uuid.UUID | None:
+        """API key recorded as the actor in audit rows, None for JWT callers."""
+        return self.principal.key_id if self.principal is not None else None
+
+
+def verify_superadmin_or_scoped_master(
+    jwt_token: str | None = Depends(oauth2_scheme),
+    api_key: str | None = Depends(header_scheme),
+) -> KeyManager:
+    """Allow superadmins and scoped master keys with organization grants to manage API keys.
+
+    A JWT takes precedence over an API key, as in get_project_caller.
+
+    Args:
+        jwt_token: Optional JWT token.
+        api_key: Optional API key.
+
+    Returns:
+        KeyManager for the caller.
+
+    Raises:
+        HTTPException: 401 without valid credentials; 403 for non-superadmin users,
+            legacy keys, read/write keys and master keys without organization grants.
+    """
+    if jwt_token:
+        return KeyManager(user=verify_superadmin(get_current_user_from_jwt(jwt_token)))
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="No credentials provided"
+        )
+    principal = resolve_api_key_principal(api_key)
+    if not is_scoped_master(principal) or not principal.organization_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only superadmins or organization-scoped master keys can manage API keys",
+        )
+    return KeyManager(principal=principal)
+
+
 def get_project_for_caller(
     project_id: uuid.UUID,
     jwt_token: str | None = Depends(oauth2_scheme),

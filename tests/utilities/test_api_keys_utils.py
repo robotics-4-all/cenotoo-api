@@ -58,10 +58,10 @@ class TestCreateRequestModel:
         )
         assert request.organization_ids == [ORG]
 
-    def test_read_requires_organization_id(self):
-        """read/write keys must name their organization."""
-        with pytest.raises(ValidationError):
-            create_adapter.validate_python({"name": "r", "key_type": "read"})
+    def test_read_organization_id_is_optional(self):
+        """Scoped master callers may omit the organization; the utility resolves it."""
+        request = create_adapter.validate_python({"name": "r", "key_type": "read"})
+        assert request.organization_id is None
 
     def test_write_defaults_project_ids(self):
         """project_ids defaults to an empty list."""

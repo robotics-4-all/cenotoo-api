@@ -197,6 +197,7 @@ def client(mock_cassandra_session, test_user):
     """Provide a FastAPI TestClient with mocked dependencies."""
     del mock_cassandra_session
     from dependencies import (
+        KeyManager,
         ProjectCaller,
         check_organization_exists,
         check_project_exists,
@@ -212,6 +213,7 @@ def client(mock_cassandra_session, test_user):
         verify_master_access,
         verify_project_access,
         verify_superadmin,
+        verify_superadmin_or_scoped_master,
         verify_write_access,
     )
     from main import app
@@ -225,6 +227,9 @@ def client(mock_cassandra_session, test_user):
     app.dependency_overrides[verify_project_access] = lambda: test_user
     app.dependency_overrides[verify_admin] = lambda: test_user
     app.dependency_overrides[verify_superadmin] = lambda: test_user
+    app.dependency_overrides[verify_superadmin_or_scoped_master] = lambda: KeyManager(
+        user=test_user
+    )
     app.dependency_overrides[verify_endpoint_access] = lambda: True
     app.dependency_overrides[verify_master_access] = lambda: True
     app.dependency_overrides[verify_write_access] = lambda: True

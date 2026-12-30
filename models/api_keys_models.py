@@ -44,7 +44,8 @@ class ScopedKeyCreateRequest(BaseModel):
     Attributes:
         name: Human readable key name.
         key_type: 'read' or 'write'.
-        organization_id: The organization the key belongs to.
+        organization_id: The organization the key belongs to; a scoped master
+            key with a single grant may omit it.
         project_ids: Projects of that organization the key reaches.
         expires_at: Optional expiry timestamp.
     """
@@ -53,7 +54,7 @@ class ScopedKeyCreateRequest(BaseModel):
 
     name: str = Field(..., min_length=1)
     key_type: Literal["read", "write"]
-    organization_id: uuid.UUID
+    organization_id: uuid.UUID | None = None
     project_ids: list[uuid.UUID] = Field(default_factory=list)
     organization_ids: None = None
     expires_at: datetime | None = None
@@ -144,5 +145,6 @@ class AuditEntry(BaseModel):
     api_key_id: uuid.UUID | None = None
     action: str
     actor_user_id: uuid.UUID | None = None
+    actor_key_id: uuid.UUID | None = None
     details: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime

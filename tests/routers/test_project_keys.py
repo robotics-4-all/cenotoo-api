@@ -1,7 +1,7 @@
 """Tests for routers/project_keys.py — API key management endpoints."""
 
 from datetime import datetime
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 
 class TestProjectKeyEndpoints:
@@ -40,7 +40,7 @@ class TestProjectKeyEndpoints:
             ]
             resp = client.get(f"/api/v1/projects/{sample_project_id}/keys")
             assert resp.status_code == 200
-            mock_svc.assert_called_once_with(sample_project_id, "all")
+            mock_svc.assert_called_once_with(sample_project_id, "all", ANY)
 
     def test_fetch_keys_specific_category(self, client, sample_project_id):
         """Verify an empty category returns 200 with an empty list."""
@@ -49,7 +49,7 @@ class TestProjectKeyEndpoints:
         ) as mock_svc:
             mock_svc.return_value = []
             resp = client.get(f"/api/v1/projects/{sample_project_id}/keys?key_category=read")
-            mock_svc.assert_called_once_with(sample_project_id, "read")
+            mock_svc.assert_called_once_with(sample_project_id, "read", ANY)
             assert resp.status_code == 200
             assert resp.json() == []
 
